@@ -401,7 +401,8 @@ export function buildDailyAssessment(
   keyLevels: KeyLevel[],
   patterns: DetectedPattern[],
   isIncremental: boolean,
-  forecastDateOverride?: string
+  forecastDateOverride?: string,
+  optionsContext?: { adjustment: number; narrative: string }
 ): DailyAssessment {
   const latest = candles[candles.length - 1];
   const prev = candles.length > 1 ? candles[candles.length - 2] : latest;
@@ -494,6 +495,11 @@ export function buildDailyAssessment(
     reasons.push(`Recent ${p.type} (${p.bias}) completed ${p.endDate} near $${p.keyPrice.toFixed(2)}.`);
   }
 
+  if (optionsContext && optionsContext.narrative) {
+    score += optionsContext.adjustment;
+    reasons.push(optionsContext.narrative);
+  }
+
   let direction: DirectionBias = 'NEUTRAL';
   if (score >= 15) direction = 'BULLISH';
   else if (score <= -15) direction = 'BEARISH';
@@ -504,12 +510,13 @@ export function buildDailyAssessment(
   const supportLabel = nearestSupport ? `$${nearestSupport.toFixed(2)}` : 'recent lows';
   const resistanceLabel = nearestResistance ? `$${nearestResistance.toFixed(2)}` : 'recent highs';
 
-  const summary =
+  const outlook =
     direction === 'BULLISH'
       ? `Forecast for ${forecastLabel}: SPY is expected to trade higher (${confidence}% confidence). Upside toward ${resistanceLabel}, invalidated if the session loses ${supportLabel}.`
       : direction === 'BEARISH'
       ? `Forecast for ${forecastLabel}: SPY is expected to trade lower (${confidence}% confidence). Rallies into ${resistanceLabel} are likely to fade, with downside toward ${supportLabel}.`
       : `Forecast for ${forecastLabel}: SPY is expected to stay range-bound (${confidence}% confidence) between ${supportLabel} and ${resistanceLabel}. No directional edge until a break.`;
+  const summary = optionsContext?.narrative ? `${outlook} ${optionsContext.narrative}` : outlook;
 
   reasons.unshift(
     `Call is for ${forecastLabel}, based on the ${formatDisplayDate(latest.date)} close.`
@@ -523,7 +530,7 @@ export function buildDailyAssessment(
     direction,
     confidence,
     summary,
-    reasons: reasons.slice(0, 6),
+    reasons: reasons.slice(0, 7),
     activePatterns,
     nearestSupport,
     nearestResistance,
