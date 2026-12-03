@@ -1,5 +1,29 @@
+import { Platform } from 'react-native';
 import { Candle, DataSourceMode } from '../types/trading';
 import { nextTradingDay } from '../utils/dates';
+
+/** Browsers block direct Yahoo Finance requests; route through a read-only CORS proxy on web. */
+function marketDataRequestUrl(yahooUrl: string): string {
+  if (Platform.OS === 'web') {
+    return `https://api.allorigins.win/raw?url=${encodeURIComponent(yahooUrl)}`;
+  }
+  return yahooUrl;
+}
+
+async function fetchMarketJson(yahooUrl: string): Promise<YahooChartResponse> {
+  const response = await fetch(marketDataRequestUrl(yahooUrl), {
+    headers: {
+      Accept: 'application/json',
+      ...(Platform.OS === 'web' ? {} : { 'User-Agent': 'Mozilla/5.0' }),
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(`Market data HTTP ${response.status}`);
+  }
+
+  return (await response.json()) as YahooChartResponse;
+}
 
 interface YahooChartResponse {
   chart?: {
@@ -85,18 +109,7 @@ export async function fetchInitialSixMonthSpy(): Promise<{
     'https://query1.finance.yahoo.com/v8/finance/chart/SPY?range=6mo&interval=1d&includePrePost=false';
 
   try {
-    const response = await fetch(url, {
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'Mozilla/5.0',
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`Yahoo Finance HTTP ${response.status}`);
-    }
-
-    const json = (await response.json()) as YahooChartResponse;
+    const json = await fetchMarketJson(url);
     const candles = parseYahooCandles(json);
     if (candles.length >= 30) {
       return { candles, dataSource: 'yahoo' };
@@ -121,18 +134,7 @@ export async function fetchIncrementalSpyCandles(
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/SPY?period1=${period1}&period2=${period2}&interval=1d&includePrePost=false`;
 
   try {
-    const response = await fetch(url, {
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'Mozilla/5.0',
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`Yahoo Finance HTTP ${response.status}`);
-    }
-
-    const json = (await response.json()) as YahooChartResponse;
+    const json = await fetchMarketJson(url);
     const parsed = parseYahooCandles(json).filter((c) => c.date > lastArchivedDate);
     return { candles: parsed, dataSource: 'yahoo' };
   } catch {

@@ -2,6 +2,9 @@
   "expo": {
     "name": "DAILY TRADE REPORT",
     "slug": "daily-trade-report",
+    "experiments": {
+      "baseUrl": "/daily-trade-report"
+    },
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -19,7 +22,15 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "DAILY TRADE REPORT",
+      "shortName": "Trade Report",
+      "description": "Daily SPY direction report with archived technical analysis",
+      "themeColor": "#0B1120",
+      "backgroundColor": "#0B1120",
+      "display": "standalone"
     }
   }
 }
