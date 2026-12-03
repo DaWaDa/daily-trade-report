@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { OptionsPanel } from './src/components/OptionsPanel';
 import { SpyChart } from './src/components/SpyChart';
 import {
   clearSpyArchive,
@@ -286,7 +287,10 @@ function MainApp() {
               bars={archive.intraday5m}
               levels={archive.chartLevels}
               lastPrice={archive.referencePrice}
+              options={archive.options}
             />
+
+            <OptionsPanel positioning={archive.options} />
 
             {/* Key Stats Strip */}
             <View style={styles.statsGrid}>

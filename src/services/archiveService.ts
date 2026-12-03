@@ -101,6 +101,7 @@ export async function simulateNextTradingDayUpdate(
     hourly: [...(archive.hourly ?? []), ...synth.hourly],
     intraday5m: [...(archive.intraday5m ?? []), ...synth.intraday5m],
     dataSource: archive.dataSource,
+    optionChain: archive.optionChain ?? null,
   };
   const updated = buildSpyArchive(bundle, new Date(), {
     initializedAt: archive.initializedAt,

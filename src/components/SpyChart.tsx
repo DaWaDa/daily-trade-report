@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Line, Rect, Text as SvgText } from 'react-native-svg';
+import { optionChartLevels, type OptionsPositioning } from '../analysis/greeks';
 import { formatLevelPrice } from '../analysis/levels';
 import { IntradayBar, KeyLevel } from '../types/trading';
 import { separateLabelYs } from '../utils/chartLayout';
@@ -11,16 +12,46 @@ interface SpyChartProps {
   bars: IntradayBar[];
   levels: KeyLevel[];
   lastPrice: number;
+  options?: OptionsPositioning | null;
 }
 
 type Timeframe = 5 | 10;
+
+function PinnedLabel({
+  marker,
+  y,
+  width,
+}: {
+  marker: { id: string; text: string; color: string };
+  y: number;
+  width: number;
+}) {
+  const textWidth = marker.text.length * 5.6 + 8;
+  return (
+    <React.Fragment>
+      <Rect
+        x={width - textWidth - 2}
+        y={y - 11}
+        width={textWidth}
+        height={14}
+        rx={3}
+        fill="#0B1120"
+        stroke={marker.color}
+        strokeOpacity={0.8}
+      />
+      <SvgText x={width - 6} y={y} fontSize={10} fill={marker.color} fontWeight="700" textAnchor="end">
+        {marker.text}
+      </SvgText>
+    </React.Fragment>
+  );
+}
 
 function labelText(level: KeyLevel): string {
   const price = formatLevelPrice(level.price);
   return level.label ? `${price} ${level.label}` : price;
 }
 
-export const SpyChart: React.FC<SpyChartProps> = ({ bars, levels, lastPrice }) => {
+export const SpyChart: React.FC<SpyChartProps> = ({ bars, levels, lastPrice, options }) => {
   const windowWidth = useWindowDimensions().width;
   const [timeframe, setTimeframe] = useState<Timeframe>(5);
   const [boxWidth, setBoxWidth] = useState(0);
@@ -45,36 +76,51 @@ export const SpyChart: React.FC<SpyChartProps> = ({ bars, levels, lastPrice }) =
 
   const width = Math.max(280, (boxWidth > 0 ? boxWidth : windowWidth - 32) - 24);
   const height = Math.max(390, Math.min(500, Math.round(width * 0.92)));
-  const levelMarkers = levels.map((level) => ({
+  const keyMarkers = levels.map((level) => ({
     id: level.id,
     price: level.price,
     text: labelText(level),
     color: level.price > lastPrice ? '#FCA5A5' : '#86EFAC',
+    dash: '4,3',
+  }));
+  const optionMarkers = optionChartLevels(options ?? null).map((level) => ({
+    id: level.id,
+    price: level.price,
+    text: `${level.price.toFixed(0)} ${level.label}`,
+    color: level.color,
+    dash: '1,3',
   }));
   const gutter = Math.min(
-    118,
-    Math.max(78, ...levelMarkers.map((marker) => marker.text.length * 5.8 + 10))
+    128,
+    Math.max(78, ...keyMarkers.map((marker) => marker.text.length * 5.8 + 10), ...optionMarkers.map((marker) => marker.text.length * 5.8 + 10), 78)
   );
   const padLeft = 8;
   const padTop = 12;
   const padBottom = 22;
   const plotW = width - padLeft - gutter;
   const plotH = height - padTop - padBottom;
-  const prices = [
+  const keyPrices = [
     ...visible.map((bar) => bar.high),
     ...visible.map((bar) => bar.low),
-    ...levelMarkers.map((marker) => marker.price),
+    ...keyMarkers.map((marker) => marker.price),
     lastPrice,
   ];
-  const minPrice = Math.min(...prices);
-  const maxPrice = Math.max(...prices);
+  const rawMin = Math.min(...keyPrices);
+  const rawMax = Math.max(...keyPrices);
+  const rawSpan = Math.max(0.2, rawMax - rawMin);
+  const minPrice = rawMin - rawSpan * 0.06;
+  const maxPrice = rawMax + rawSpan * 0.06;
   const span = Math.max(0.2, maxPrice - minPrice);
   const yForPrice = (price: number) => padTop + ((maxPrice - price) / span) * plotH;
+  const insideOptions = optionMarkers.filter((marker) => marker.price >= minPrice && marker.price <= maxPrice);
+  const pinnedHigh = optionMarkers.filter((marker) => marker.price > maxPrice);
+  const pinnedLow = optionMarkers.filter((marker) => marker.price < minPrice);
+  const levelMarkers = [...keyMarkers, ...insideOptions];
   const labelYs = separateLabelYs(
     levelMarkers.map((marker) => yForPrice(marker.price)),
     16,
-    padTop + 10,
-    height - padBottom - 2
+    padTop + 10 + pinnedHigh.length * 16,
+    height - padBottom - 2 - pinnedLow.length * 16
   );
   const lastY = yForPrice(lastPrice);
   const stepX = plotW / visible.length;
@@ -90,6 +136,7 @@ export const SpyChart: React.FC<SpyChartProps> = ({ bars, levels, lastPrice }) =
           </Text>
           <Text style={styles.chartMeta}>
             {above.length} above · {below.length} below
+            {options ? ' · CALL / PUT / FLIP' : ''}
           </Text>
         </View>
         <View style={styles.toggle}>
@@ -137,7 +184,7 @@ export const SpyChart: React.FC<SpyChartProps> = ({ bars, levels, lastPrice }) =
                 y2={y}
                 stroke={marker.color}
                 strokeWidth={1}
-                strokeDasharray="4,3"
+                strokeDasharray={marker.dash}
                 strokeOpacity={0.9}
               />
               {Math.abs(labelY - y) > 7 && (
@@ -174,6 +221,18 @@ export const SpyChart: React.FC<SpyChartProps> = ({ bars, levels, lastPrice }) =
             </React.Fragment>
           );
         })}
+
+        {pinnedHigh.map((marker, index) => (
+          <PinnedLabel key={marker.id} marker={marker} y={padTop + 12 + index * 16} width={width} />
+        ))}
+        {pinnedLow.map((marker, index) => (
+          <PinnedLabel
+            key={marker.id}
+            marker={marker}
+            y={height - padBottom - 2 - (pinnedLow.length - 1 - index) * 16}
+            width={width}
+          />
+        ))}
 
         {visible.map((bar, index) => {
           const xCenter = padLeft + index * stepX + stepX / 2;

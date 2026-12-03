@@ -1,3 +1,7 @@
+import type { OptionChainInput, OptionsPositioning } from '../analysis/greeks';
+
+export type { OptionChainInput, OptionsPositioning };
+
 export interface Candle {
   date: string; // YYYY-MM-DD
   open: number;
@@ -103,6 +107,9 @@ export interface SpyArchive {
   /** Exactly four levels above referencePrice and four below. */
   chartLevels: KeyLevel[];
   keyLevels: KeyLevel[];
+  /** Compact chain used to recompute dealer exposure at the latest spot. */
+  optionChain?: OptionChainInput | null;
+  options?: OptionsPositioning | null;
   patterns: DetectedPattern[];
   patternFrequencies: PatternFrequency[];
   dailyAssessments: DailyAssessment[]; // newest first

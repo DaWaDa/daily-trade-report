@@ -6,7 +6,8 @@ import {
 } from '../analysis/technicalAnalysis';
 import { buildChartLevels, type NamedPrice, sanitizeBars } from '../analysis/levels';
 import { DailyAssessment, IntradayBar, SpyArchive } from '../types/trading';
-import { isRegularSessionClosed, predictionSessionDate } from '../utils/dates';
+import { buildOptionsPositioning, optionsBiasAdjustment } from '../analysis/greeks';
+import { isRegularSessionClosed, pacificDateIso, predictionSessionDate } from '../utils/dates';
 import { premarketRange } from '../utils/intraday';
 import type { MarketBundle } from './marketData';
 
@@ -101,12 +102,26 @@ export function buildSpyArchive(
   const patterns = detectPatterns(patternCandles);
   const basis = daily.filter((candle) => candle.date < target);
   const basisCandles = basis.length > 0 ? basis : daily.slice(0, Math.min(60, daily.length));
+  const positioning = bundle.optionChain
+    ? buildOptionsPositioning({
+        contracts: bundle.optionChain.contracts,
+        spot: lastPrint,
+        now,
+        rate: bundle.optionChain.rate,
+        dividendYield: bundle.optionChain.dividendYield,
+        todayEt: pacificDateIso(now),
+      })
+    : null;
+  const regimeBook = positioning?.aggregate ?? positioning?.nearest ?? null;
   const current = buildDailyAssessment(
     basisCandles,
     chartLevels,
     patterns.filter((pattern) => pattern.endDate < target),
     false,
-    target
+    target,
+    positioning
+      ? { adjustment: optionsBiasAdjustment(lastPrint, regimeBook), narrative: positioning.narrative }
+      : undefined
   );
   const history = historicalForecasts(daily, patterns, chartLevels, target).reverse();
 
@@ -126,6 +141,8 @@ export function buildSpyArchive(
     intraday5m,
     chartLevels,
     keyLevels: chartLevels,
+    optionChain: bundle.optionChain ?? null,
+    options: positioning,
     patterns,
     patternFrequencies: computePatternFrequencies(patterns),
     dailyAssessments: scoreAssessments([current, ...history], daily, now),
@@ -139,6 +156,7 @@ export function retargetArchive(archive: SpyArchive, now: Date): SpyArchive {
       hourly: archive.hourly ?? [],
       intraday5m: archive.intraday5m ?? [],
       dataSource: archive.dataSource,
+      optionChain: archive.optionChain ?? null,
     },
     now,
     { initializedAt: archive.initializedAt, generatedAt: archive.generatedAt }
