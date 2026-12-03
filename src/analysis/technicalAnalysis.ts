@@ -9,7 +9,7 @@ import {
   PatternFrequency,
   PatternType,
 } from '../types/trading';
-import { nextTradingDay } from '../utils/dates';
+import { formatDisplayDate, isRegularSessionClosed, nextTradingDay } from '../utils/dates';
 
 interface SwingPoint {
   index: number;
@@ -400,7 +400,8 @@ export function buildDailyAssessment(
   candles: Candle[],
   keyLevels: KeyLevel[],
   patterns: DetectedPattern[],
-  isIncremental: boolean
+  isIncremental: boolean,
+  forecastDateOverride?: string
 ): DailyAssessment {
   const latest = candles[candles.length - 1];
   const prev = candles.length > 1 ? candles[candles.length - 2] : latest;
@@ -470,14 +471,14 @@ export function buildDailyAssessment(
     const distPct = ((latest.close - nearestSupport) / latest.close) * 100;
     if (distPct <= 1.2) {
       score += 12;
-      reasons.push(`Holding near key support at $${nearestSupport.toFixed(2)} (${distPct.toFixed(1)}% below).`);
+      reasons.push(`Holding near key support at $${nearestSupport.toFixed(2)} (${distPct.toFixed(2)}% below).`);
     }
   }
   if (nearestResistance !== null) {
     const distPct = ((nearestResistance - latest.close) / latest.close) * 100;
     if (distPct <= 1.2) {
       score -= 12;
-      reasons.push(`Approaching key resistance at $${nearestResistance.toFixed(2)} (${distPct.toFixed(1)}% above).`);
+      reasons.push(`Approaching key resistance at $${nearestResistance.toFixed(2)} (${distPct.toFixed(2)}% above).`);
     }
   }
 
@@ -498,19 +499,20 @@ export function buildDailyAssessment(
   else if (score <= -15) direction = 'BEARISH';
 
   const confidence = Math.min(94, Math.max(52, Math.round(52 + Math.abs(score) * 0.6)));
-  const forecastDate = nextTradingDay(latest.date);
+  const forecastDate = forecastDateOverride ?? nextTradingDay(latest.date);
+  const forecastLabel = formatDisplayDate(forecastDate);
   const supportLabel = nearestSupport ? `$${nearestSupport.toFixed(2)}` : 'recent lows';
   const resistanceLabel = nearestResistance ? `$${nearestResistance.toFixed(2)}` : 'recent highs';
 
   const summary =
     direction === 'BULLISH'
-      ? `Forecast for ${forecastDate}: SPY is expected to trade higher (${confidence}% confidence). Upside toward ${resistanceLabel}, invalidated if the session loses ${supportLabel}.`
+      ? `Forecast for ${forecastLabel}: SPY is expected to trade higher (${confidence}% confidence). Upside toward ${resistanceLabel}, invalidated if the session loses ${supportLabel}.`
       : direction === 'BEARISH'
-      ? `Forecast for ${forecastDate}: SPY is expected to trade lower (${confidence}% confidence). Rallies into ${resistanceLabel} are likely to fade, with downside toward ${supportLabel}.`
-      : `Forecast for ${forecastDate}: SPY is expected to stay range-bound (${confidence}% confidence) between ${supportLabel} and ${resistanceLabel}. No directional edge until a break.`;
+      ? `Forecast for ${forecastLabel}: SPY is expected to trade lower (${confidence}% confidence). Rallies into ${resistanceLabel} are likely to fade, with downside toward ${supportLabel}.`
+      : `Forecast for ${forecastLabel}: SPY is expected to stay range-bound (${confidence}% confidence) between ${supportLabel} and ${resistanceLabel}. No directional edge until a break.`;
 
   reasons.unshift(
-    `Call is a forecast for the next session (${forecastDate}), based on the ${latest.date} close.`
+    `Call is for ${forecastLabel}, based on the ${formatDisplayDate(latest.date)} close.`
   );
 
   return {
@@ -557,14 +559,15 @@ export function gradeForecast(
  */
 export function scoreAssessments(
   assessments: DailyAssessment[],
-  candles: Candle[]
+  candles: Candle[],
+  now: Date = new Date()
 ): DailyAssessment[] {
   const byDate = new Map(candles.map((candle) => [candle.date, candle]));
 
   return assessments.map((item) => {
     const forecastDate = item.forecastDate ?? nextTradingDay(item.date);
     const actual = byDate.get(forecastDate);
-    if (!actual) {
+    if (!actual || !isRegularSessionClosed(forecastDate, now)) {
       return {
         ...item,
         forecastDate,

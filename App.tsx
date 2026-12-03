@@ -13,14 +13,20 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { SpyChart } from './src/components/SpyChart';
 import {
   clearSpyArchive,
-  loadSpyArchive,
-  runIncrementalDailyUpdate,
-  runInitialSixMonthScan,
+  loadReport,
+  retargetArchive,
   simulateNextTradingDayUpdate,
 } from './src/services/archiveService';
 import { summarizeForecasts } from './src/analysis/technicalAnalysis';
-import { DirectionBias, ForecastResult, SpyArchive } from './src/types/trading';
-import { formatDisplayDate, nextTradingDay } from './src/utils/dates';
+import { DirectionBias, ForecastResult, KeyLevel, SpyArchive } from './src/types/trading';
+import {
+  formatDisplayDate,
+  formatPacificStamp,
+  isNyseTradingDay,
+  pacificDateIso,
+  pacificParts,
+  predictionSessionDate,
+} from './src/utils/dates';
 
 type TabKey = 'report' | 'patterns' | 'levels' | 'archive';
 
@@ -48,6 +54,27 @@ function resultLabel(result: ForecastResult): string {
   return 'PENDING';
 }
 
+function aboveBelowLabel(levels: KeyLevel[], price: number): string {
+  const above = levels.filter((level) => level.price > price).length;
+  const below = levels.filter((level) => level.price < price).length;
+  return `${above} above and ${below} below`;
+}
+
+function sessionNote(forecastDate: string, basisDate: string): string {
+  const now = new Date();
+  const today = pacificDateIso(now);
+  const parts = pacificParts(now);
+  const minutes = parts.hour * 60 + parts.minute;
+  const basis = formatDisplayDate(basisDate);
+  if (forecastDate === today) {
+    return `Today's NYSE session, from the ${basis} close. Switches at 4:30 PM PT.`;
+  }
+  if (isNyseTradingDay(today) && minutes >= 16 * 60 + 30) {
+    return `Next NYSE session, after 4:30 PM PT. Based on the ${basis} close.`;
+  }
+  return `Next NYSE session. Based on the ${basis} close.`;
+}
+
 function MainApp() {
   const [archive, setArchive] = useState<SpyArchive | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('report');
@@ -55,42 +82,44 @@ function MainApp() {
   const [updating, setUpdating] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const bootstrap = useCallback(async () => {
-    setLoading(true);
-    try {
-      const existing = await loadSpyArchive();
-      if (existing) {
-        setArchive(existing);
-        // Automatically check for any new trading days incrementally without re-running the 6-month scan
-        const { archive: updated, addedCount } = await runIncrementalDailyUpdate(existing);
-        setArchive(updated);
-        if (addedCount > 0) {
-          setStatusMessage(`Added ${addedCount} new trading day(s) to archive.`);
-        }
-      } else {
-        const fresh = await runInitialSixMonthScan();
-        setArchive(fresh);
-      }
-    } finally {
-      setLoading(false);
-    }
+  const refresh = useCallback(async () => {
+    const { archive: next, message } = await loadReport();
+    setArchive(next);
+    setStatusMessage(message);
   }, []);
 
   useEffect(() => {
-    bootstrap();
-  }, [bootstrap]);
+    let active = true;
+    setLoading(true);
+    refresh()
+      .catch(() => {
+        if (active) setStatusMessage('Could not build the report.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [refresh]);
 
-  const handleCheckNewDay = async () => {
-    if (!archive || updating) return;
+  useEffect(() => {
+    const id = setInterval(() => {
+      setArchive((current) => {
+        if (!current) return current;
+        const target = predictionSessionDate(new Date());
+        if (current.dailyAssessments[0]?.forecastDate === target) return current;
+        return retargetArchive(current, new Date());
+      });
+    }, 15000);
+    return () => clearInterval(id);
+  }, []);
+
+  const handleRefresh = async () => {
+    if (updating) return;
     setUpdating(true);
     try {
-      const { archive: updated, addedCount } = await runIncrementalDailyUpdate(archive);
-      setArchive(updated);
-      setStatusMessage(
-        addedCount > 0
-          ? `Incrementally added ${addedCount} new trading day(s).`
-          : `Archive is up to date through ${updated.lastUpdatedDate}.`
-      );
+      await refresh();
     } finally {
       setUpdating(false);
     }
@@ -121,9 +150,7 @@ function MainApp() {
             setUpdating(true);
             try {
               await clearSpyArchive();
-              const fresh = await runInitialSixMonthScan();
-              setArchive(fresh);
-              setStatusMessage('Fresh 6-month baseline scan archived.');
+              await refresh();
             } finally {
               setUpdating(false);
             }
@@ -133,20 +160,33 @@ function MainApp() {
     );
   };
 
-  if (loading || !archive) {
+  if (!archive) {
     return (
       <SafeAreaView style={styles.centered}>
         <StatusBar style="light" />
-        <ActivityIndicator size="large" color="#38BDF8" />
-        <Text style={styles.loadingTitle}>Scanning SPY 6-Month Chart...</Text>
+        {loading ? (
+          <ActivityIndicator size="large" color="#38BDF8" />
+        ) : (
+          <Pressable style={[styles.primaryBtn, styles.retryBtn]} onPress={() => void refresh()}>
+            <Text style={styles.primaryBtnText}>Try again</Text>
+          </Pressable>
+        )}
+        <Text style={styles.loadingTitle}>
+          {loading ? 'Building the SPY report...' : 'The report could not be loaded.'}
+        </Text>
         <Text style={styles.loadingSub}>
-          Detecting key levels, chart patterns, and building your local archive.
+          {loading
+            ? 'Loading the session prediction, key levels, and intraday chart.'
+            : statusMessage ?? 'Refresh to build it again.'}
         </Text>
       </SafeAreaView>
     );
   }
 
   const latest = archive.dailyAssessments[0];
+  const movePct = latest.closePrice
+    ? ((archive.referencePrice - latest.closePrice) / latest.closePrice) * 100
+    : latest.dailyChangePct;
   const topPattern = archive.patternFrequencies[0];
   const maxPatternCount = topPattern?.count ?? 1;
   const record = summarizeForecasts(archive.dailyAssessments);
@@ -161,21 +201,21 @@ function MainApp() {
           <Text style={styles.headerTitle}>DAILY TRADE REPORT</Text>
           <View style={styles.titleRow}>
             <Text style={styles.headerEyebrow}>SPY</Text>
-            <Text style={styles.priceText}>${latest.closePrice.toFixed(2)}</Text>
+            <Text style={styles.priceText}>${archive.referencePrice.toFixed(2)}</Text>
             <Text
               style={[
                 styles.changeText,
-                { color: latest.dailyChangePct >= 0 ? '#22C55E' : '#EF4444' },
+                { color: movePct >= 0 ? '#22C55E' : '#EF4444' },
               ]}
             >
-              {latest.dailyChangePct >= 0 ? '+' : ''}
-              {latest.dailyChangePct.toFixed(2)}%
+              {movePct >= 0 ? '+' : ''}
+              {movePct.toFixed(2)}%
             </Text>
           </View>
         </View>
         <View style={styles.badge}>
           <Text style={styles.badgeText}>
-            {archive.dataSource === 'yahoo' ? 'LIVE YAHOO' : 'OFFLINE SIM'}
+            {archive.dataSource === 'yahoo' ? 'YAHOO' : 'OFFLINE SIM'}
           </Text>
         </View>
       </View>
@@ -205,10 +245,8 @@ function MainApp() {
               ]}
             >
               <View style={styles.signalHeader}>
-                <Text style={styles.signalLabel}>SUGGESTED DIRECTION</Text>
-                <Text style={styles.signalDate}>
-                  {formatDisplayDate(latest.forecastDate ?? nextTradingDay(latest.date))}
-                </Text>
+                <Text style={styles.signalLabel}>PREDICTION FOR</Text>
+                <Text style={styles.signalDate}>{formatDisplayDate(latest.forecastDate)}</Text>
               </View>
               <View style={styles.signalMainRow}>
                 <Text
@@ -225,9 +263,8 @@ function MainApp() {
                   </Text>
                 </View>
               </View>
-              <Text style={styles.signalAsOf}>
-                Next session forecast from the {formatDisplayDate(latest.date)} close
-              </Text>
+              <Text style={styles.signalAsOf}>{sessionNote(latest.forecastDate, latest.date)}</Text>
+              <Text style={styles.signalAsOf}>Data as of {formatPacificStamp(archive.generatedAt)}</Text>
               <Text style={styles.signalSummary}>{latest.summary}</Text>
             </View>
 
@@ -235,17 +272,21 @@ function MainApp() {
             <View style={styles.actionRow}>
               <Pressable
                 style={[styles.primaryBtn, updating && styles.disabledBtn]}
-                onPress={handleCheckNewDay}
+                onPress={handleRefresh}
                 disabled={updating}
               >
                 <Text style={styles.primaryBtnText}>
-                  {updating ? 'Updating...' : 'Check New Day (Incremental)'}
+                  {updating ? 'Updating...' : 'Refresh report'}
                 </Text>
               </Pressable>
             </View>
 
             {/* Chart */}
-            <SpyChart candles={archive.candles} keyLevels={archive.keyLevels} />
+            <SpyChart
+              bars={archive.intraday5m}
+              levels={archive.chartLevels}
+              lastPrice={archive.referencePrice}
+            />
 
             {/* Key Stats Strip */}
             <View style={styles.statsGrid}>
@@ -353,23 +394,28 @@ function MainApp() {
           <View style={styles.card}>
             <Text style={styles.cardTitle}>SPY Key Support & Resistance Levels</Text>
             <Text style={styles.cardSubtitle}>
-              Current SPY close: ${latest.closePrice.toFixed(2)} • Updated incrementally each day
+              {aboveBelowLabel(archive.chartLevels, archive.referencePrice)} relative to last $
+              {archive.referencePrice.toFixed(2)}. Hourly wicks from the last 10 sessions, plus
+              premarket and prior-day levels, rounded to $0.50.
             </Text>
-            {archive.keyLevels.map((lvl) => {
-              const distPct = ((lvl.price - latest.closePrice) / latest.closePrice) * 100;
+            {archive.chartLevels.map((lvl) => {
+              const distPct = ((lvl.price - archive.referencePrice) / archive.referencePrice) * 100;
               const isSupport = lvl.type === 'support';
               const color = isSupport ? '#22C55E' : '#EF4444';
               return (
                 <View key={lvl.id} style={styles.levelRow}>
                   <View>
-                    <Text style={styles.levelPrice}>${lvl.price.toFixed(2)}</Text>
+                    <Text style={styles.levelPrice}>
+                      ${lvl.price.toFixed(2)}
+                      {lvl.label ? `  ${lvl.label}` : ''}
+                    </Text>
                     <Text style={styles.levelMeta}>
                       {lvl.touches} touches • Last: {lvl.lastTouchedDate}
                     </Text>
                   </View>
                   <View style={styles.levelRight}>
                     <Text style={[styles.levelType, { color }]}>
-                      {lvl.type.toUpperCase()}
+                      {lvl.price > archive.referencePrice ? 'ABOVE' : 'BELOW'}
                     </Text>
                     <Text style={styles.levelDist}>
                       {distPct >= 0 ? '+' : ''}
@@ -445,7 +491,7 @@ function MainApp() {
               {archive.dailyAssessments.slice(0, 6).map((item) => (
                 <View key={item.date} style={styles.recordDay}>
                   <Text style={styles.recordDayDate}>
-                    {formatDisplayDate(item.forecastDate ?? nextTradingDay(item.date))}
+                    {formatDisplayDate(item.forecastDate)}
                   </Text>
                   <Text style={styles.recordDayCall}>{item.direction}</Text>
                   <Text style={[styles.recordDayResult, { color: resultColor(item.result) }]}>
@@ -463,7 +509,7 @@ function MainApp() {
                 <View key={item.date} style={styles.listItem}>
                   <View style={styles.listItemHeader}>
                     <Text style={styles.listItemTitle}>
-                      Forecast {formatDisplayDate(item.forecastDate ?? nextTradingDay(item.date))}
+                      Forecast {formatDisplayDate(item.forecastDate)}
                     </Text>
                     <Text
                       style={[
@@ -499,7 +545,7 @@ function MainApp() {
       <View style={styles.tabBar}>
         {(
           [
-            { key: 'report', label: 'Today' },
+            { key: 'report', label: 'Report' },
             { key: 'patterns', label: 'Patterns' },
             { key: 'levels', label: 'Key Levels' },
             { key: 'archive', label: 'Archive' },
@@ -688,6 +734,10 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: 'center',
+  },
+  retryBtn: {
+    flex: 0,
+    paddingHorizontal: 18,
   },
   disabledBtn: {
     opacity: 0.6,
