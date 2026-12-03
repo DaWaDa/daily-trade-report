@@ -1,186 +1,111 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import {
-  buildDailyAssessment,
-  computePatternFrequencies,
-  detectKeyLevels,
-  detectPatterns,
-  scoreAssessments,
-  updateKeyLevelsIncrementally,
-} from '../analysis/technicalAnalysis';
-import {
-  fetchIncrementalSpyCandles,
-  fetchInitialSixMonthSpy,
-  generateNextSimulatedCandle,
-} from './yahooFinance';
-import { Candle, DetectedPattern, SpyArchive } from '../types/trading';
-import { nextTradingDay } from '../utils/dates';
+import { Platform } from 'react-native';
+import { SpyArchive } from '../types/trading';
+import { buildSpyArchive, retargetArchive } from './buildArchive';
+import { buildSimulatedBundle, generateNextSimulatedCandle, synthesizeIntraday } from './fallbackData';
+import { getItem, removeItem, setItem } from './kv';
+import { fetchSpyBundle, type MarketBundle } from './marketData';
+import { fetchPublishedReport } from './publishedReport';
 
-const ARCHIVE_STORAGE_KEY = '@daily_trade_report/spy_archive_v1';
-const ARCHIVE_VERSION = 1;
+const ARCHIVE_STORAGE_KEY = '@daily_trade_report/spy_archive_v2';
+const ARCHIVE_VERSION = 2;
+
+export { retargetArchive };
+
+function isArchive(value: unknown): value is SpyArchive {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Partial<SpyArchive>;
+  return (
+    record.version === ARCHIVE_VERSION &&
+    Array.isArray(record.candles) &&
+    Array.isArray(record.hourly) &&
+    Array.isArray(record.intraday5m) &&
+    Array.isArray(record.chartLevels)
+  );
+}
 
 export async function loadSpyArchive(): Promise<SpyArchive | null> {
   try {
-    const raw = await AsyncStorage.getItem(ARCHIVE_STORAGE_KEY);
+    const raw = await getItem(ARCHIVE_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as SpyArchive;
-    if (parsed.version !== ARCHIVE_VERSION || !Array.isArray(parsed.candles)) {
-      return null;
-    }
-    return refreshLatestForecast(parsed);
+    const parsed: unknown = JSON.parse(raw);
+    return isArchive(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
 
 export async function saveSpyArchive(archive: SpyArchive): Promise<void> {
-  await AsyncStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(archive));
+  try {
+    await setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(archive));
+  } catch {
+    // Persistence is best-effort. A storage failure must not block the report.
+  }
 }
 
 export async function clearSpyArchive(): Promise<void> {
-  await AsyncStorage.removeItem(ARCHIVE_STORAGE_KEY);
+  try {
+    await removeItem(ARCHIVE_STORAGE_KEY);
+  } catch {
+    // Same as save: the next load rebuilds the report either way.
+  }
 }
 
-/**
- * Rewrites only the latest saved assessment so the direction call is a forecast
- * for the next session. Archived candles, levels, and patterns are left as-is.
- */
-function refreshLatestForecast(archive: SpyArchive): SpyArchive {
-  if (archive.candles.length === 0) return archive;
-
-  const prior = archive.dailyAssessments[0];
-  const refreshed = buildDailyAssessment(
-    archive.candles,
-    archive.keyLevels,
-    archive.patterns,
-    prior?.isIncremental ?? false
-  );
-  const history = archive.dailyAssessments
-    .filter((item) => item.date !== refreshed.date)
-    .map((item) => ({
-      ...item,
-      forecastDate: item.forecastDate ?? nextTradingDay(item.date),
-    }));
-
-  return {
-    ...archive,
-    dailyAssessments: scoreAssessments([refreshed, ...history], archive.candles),
-  };
+function newerArchive(published: SpyArchive | null, cached: SpyArchive | null): SpyArchive | null {
+  if (published && cached) {
+    const publishedAt = Date.parse(published.generatedAt);
+    const cachedAt = Date.parse(cached.generatedAt);
+    return publishedAt >= cachedAt ? published : cached;
+  }
+  return published ?? cached;
 }
 
-/**
- * Runs the full 6-month baseline scan ONCE and stores it in the local archive.
- */
-export async function runInitialSixMonthScan(): Promise<SpyArchive> {
-  const { candles, dataSource } = await fetchInitialSixMonthSpy();
-  const keyLevels = detectKeyLevels(candles);
-  const patterns = detectPatterns(candles);
-  const patternFrequencies = computePatternFrequencies(patterns);
-  const initialAssessment = buildDailyAssessment(candles, keyLevels, patterns, false);
+export async function loadReport(now: Date = new Date()): Promise<{ archive: SpyArchive; message: string }> {
+  const cached = await loadSpyArchive();
 
-  const archive: SpyArchive = {
-    version: ARCHIVE_VERSION,
-    symbol: 'SPY',
-    dataSource,
-    initializedAt: new Date().toISOString(),
-    baselineStartDate: candles[0].date,
-    baselineEndDate: candles[candles.length - 1].date,
-    lastUpdatedDate: candles[candles.length - 1].date,
-    totalIncrementalUpdates: 0,
-    candles,
-    keyLevels,
-    patterns,
-    patternFrequencies,
-    dailyAssessments: scoreAssessments([initialAssessment], candles),
-  };
+  if (Platform.OS !== 'web') {
+    try {
+      const live = await fetchSpyBundle();
+      const archive = buildSpyArchive(live, now);
+      await saveSpyArchive(archive);
+      return { archive, message: 'Updated from Yahoo Finance.' };
+    } catch {
+      // Fall through to the published snapshot or the on-device cache.
+    }
+  }
 
+  const published = await fetchPublishedReport();
+  const seed = newerArchive(published, cached);
+  if (seed) {
+    const archive = retargetArchive(seed, now);
+    await saveSpyArchive(archive);
+    const message =
+      published && seed === published
+        ? 'Showing the published SPY report.'
+        : 'Showing the saved report.';
+    return { archive, message };
+  }
+
+  const archive = buildSpyArchive(buildSimulatedBundle(now), now);
   await saveSpyArchive(archive);
-  return archive;
+  return { archive, message: 'Market data was unavailable, so this is offline sample data.' };
 }
 
-/**
- * Appends one or more new trading days to the existing archive WITHOUT re-running
- * the full 6-month scan. Only the recent tail window is checked for newly formed patterns,
- * existing key levels are updated incrementally, and each new day is archived.
- */
-export async function appendCandlesToArchive(
-  archive: SpyArchive,
-  newCandles: Candle[]
-): Promise<{ archive: SpyArchive; addedCount: number }> {
-  const strictlyNew = newCandles
-    .filter((c) => c.date > archive.lastUpdatedDate)
-    .sort((a, b) => a.date.localeCompare(b.date));
-
-  if (strictlyNew.length === 0) {
-    return { archive, addedCount: 0 };
-  }
-
-  let candles = [...archive.candles];
-  let keyLevels = [...archive.keyLevels];
-  let patterns = [...archive.patterns];
-  let dailyAssessments = [...archive.dailyAssessments];
-
-  for (const candle of strictlyNew) {
-    candles.push(candle);
-    keyLevels = updateKeyLevelsIncrementally(keyLevels, candle);
-
-    // Only scan the recent ~45-day tail for newly completed patterns, preserving archived history
-    const tailWindow = candles.slice(Math.max(0, candles.length - 45));
-    const tailPatterns = detectPatterns(tailWindow);
-    patterns = mergePatterns(patterns, tailPatterns);
-
-    const assessment = buildDailyAssessment(candles, keyLevels, patterns, true);
-    dailyAssessments = [assessment, ...dailyAssessments];
-  }
-
-  const updated: SpyArchive = {
-    ...archive,
-    lastUpdatedDate: candles[candles.length - 1].date,
-    totalIncrementalUpdates: archive.totalIncrementalUpdates + strictlyNew.length,
-    candles,
-    keyLevels,
-    patterns,
-    patternFrequencies: computePatternFrequencies(patterns),
-    dailyAssessments: scoreAssessments(dailyAssessments, candles),
-  };
-
-  await saveSpyArchive(updated);
-  return { archive: updated, addedCount: strictlyNew.length };
-}
-
-export async function runIncrementalDailyUpdate(
-  archive: SpyArchive
-): Promise<{ archive: SpyArchive; addedCount: number }> {
-  const { candles: fetchedNew } = await fetchIncrementalSpyCandles(archive.lastUpdatedDate);
-  if (fetchedNew.length === 0) {
-    return { archive, addedCount: 0 };
-  }
-  return appendCandlesToArchive(archive, fetchedNew);
-}
-
-/**
- * Lets the user test incremental daily archiving even on weekends/after-hours
- * when no new live SPY daily bar has printed yet.
- */
 export async function simulateNextTradingDayUpdate(
   archive: SpyArchive
 ): Promise<{ archive: SpyArchive; addedCount: number }> {
-  const lastCandle = archive.candles[archive.candles.length - 1];
-  const nextCandle = generateNextSimulatedCandle(lastCandle);
-  return appendCandlesToArchive(archive, [nextCandle]);
-}
-
-function mergePatterns(
-  archived: DetectedPattern[],
-  newlyDetected: DetectedPattern[]
-): DetectedPattern[] {
-  const merged = [...archived];
-  for (const candidate of newlyDetected) {
-    const exists = merged.some(
-      (p) => p.type === candidate.type && p.endDate === candidate.endDate
-    );
-    if (!exists) {
-      merged.push(candidate);
-    }
-  }
-  return merged.sort((a, b) => b.endDate.localeCompare(a.endDate));
+  const last = archive.candles[archive.candles.length - 1];
+  const next = generateNextSimulatedCandle(last);
+  const synth = synthesizeIntraday([next], 1);
+  const bundle: MarketBundle = {
+    daily: [...archive.candles, next],
+    hourly: [...(archive.hourly ?? []), ...synth.hourly],
+    intraday5m: [...(archive.intraday5m ?? []), ...synth.intraday5m],
+    dataSource: archive.dataSource,
+  };
+  const updated = buildSpyArchive(bundle, new Date(), {
+    initializedAt: archive.initializedAt,
+    generatedAt: new Date().toISOString(),
+  });
+  await saveSpyArchive(updated);
+  return { archive: updated, addedCount: 1 };
 }

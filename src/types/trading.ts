@@ -7,6 +7,17 @@ export interface Candle {
   volume: number;
 }
 
+/** Intraday bar. `time` is unix milliseconds and `date` is the New York session date. */
+export interface IntradayBar {
+  time: number;
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
 export type LevelType = 'support' | 'resistance';
 
 export interface KeyLevel {
@@ -16,6 +27,8 @@ export interface KeyLevel {
   touches: number;
   strength: number; // 1 - 100
   lastTouchedDate: string;
+  /** PDH, PDL, PDC, PMH, PML, or a combination when they share a price. */
+  label?: string;
 }
 
 export type PatternType =
@@ -81,7 +94,14 @@ export interface SpyArchive {
   baselineEndDate: string;
   lastUpdatedDate: string;
   totalIncrementalUpdates: number;
+  generatedAt: string;
+  /** Last traded price the chart levels are measured from. */
+  referencePrice: number;
   candles: Candle[];
+  hourly: IntradayBar[];
+  intraday5m: IntradayBar[];
+  /** Exactly four levels above referencePrice and four below. */
+  chartLevels: KeyLevel[];
   keyLevels: KeyLevel[];
   patterns: DetectedPattern[];
   patternFrequencies: PatternFrequency[];

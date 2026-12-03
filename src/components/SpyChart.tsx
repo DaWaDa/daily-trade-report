@@ -1,131 +1,193 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import Svg, { Line, Polyline, Rect, Text as SvgText } from 'react-native-svg';
-import { Candle, KeyLevel } from '../types/trading';
+import React, { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Svg, { Line, Rect, Text as SvgText } from 'react-native-svg';
+import { formatLevelPrice } from '../analysis/levels';
+import { IntradayBar, KeyLevel } from '../types/trading';
+import { separateLabelYs } from '../utils/chartLayout';
+import { formatDisplayDate, formatEtTime } from '../utils/dates';
+import { aggregateIntraday, latestSessionBars } from '../utils/intraday';
 
 interface SpyChartProps {
-  candles: Candle[];
-  keyLevels: KeyLevel[];
-  width?: number;
-  height?: number;
+  bars: IntradayBar[];
+  levels: KeyLevel[];
+  lastPrice: number;
 }
 
-export const SpyChart: React.FC<SpyChartProps> = ({
-  candles,
-  keyLevels,
-  width = 340,
-  height = 210,
-}) => {
-  // Show the most recent 65 trading days (~3 months) for crisp mobile readability
-  const visible = candles.slice(Math.max(0, candles.length - 65));
-  if (visible.length === 0) return null;
+type Timeframe = 5 | 10;
 
-  const padLeft = 10;
-  const padRight = 52;
-  const padTop = 14;
-  const padBottom = 22;
-  const plotW = width - padLeft - padRight;
-  const plotH = height - padTop - padBottom;
+function labelText(level: KeyLevel): string {
+  const price = formatLevelPrice(level.price);
+  return level.label ? `${price} ${level.label}` : price;
+}
 
-  const minPrice = Math.min(...visible.map((c) => c.low)) * 0.994;
-  const maxPrice = Math.max(...visible.map((c) => c.high)) * 1.006;
-  const priceSpan = Math.max(0.01, maxPrice - minPrice);
+export const SpyChart: React.FC<SpyChartProps> = ({ bars, levels, lastPrice }) => {
+  const windowWidth = useWindowDimensions().width;
+  const [timeframe, setTimeframe] = useState<Timeframe>(5);
+  const [boxWidth, setBoxWidth] = useState(0);
 
-  const yForPrice = (price: number) =>
-    padTop + ((maxPrice - price) / priceSpan) * plotH;
+  const session = useMemo(() => latestSessionBars(bars), [bars]);
+  const visible = useMemo(() => {
+    const aggregated = timeframe === 10 ? aggregateIntraday(session, 10) : session;
+    return aggregated.slice(-160);
+  }, [session, timeframe]);
 
-  const stepX = plotW / visible.length;
-  const candleW = Math.max(2, Math.min(5, stepX * 0.62));
+  const above = levels.filter((level) => level.price > lastPrice);
+  const below = levels.filter((level) => level.price < lastPrice);
 
-  // Build 20-day SMA polyline across visible candles
-  const smaPoints: string[] = [];
-  const startIdx = candles.length - visible.length;
-  for (let i = 0; i < visible.length; i++) {
-    const absIdx = startIdx + i;
-    if (absIdx >= 19) {
-      let sum = 0;
-      for (let k = absIdx - 19; k <= absIdx; k++) {
-        sum += candles[k].close;
-      }
-      const sma = sum / 20;
-      const x = padLeft + i * stepX + stepX / 2;
-      const y = yForPrice(sma);
-      smaPoints.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-    }
+  if (visible.length === 0 || !Number.isFinite(lastPrice)) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.chartTitle}>SPY chart</Text>
+        <Text style={styles.empty}>Intraday bars are not in this report yet.</Text>
+      </View>
+    );
   }
 
-  // Only draw key levels within the visible price range
-  const visibleLevels = keyLevels
-    .filter((lvl) => lvl.price >= minPrice && lvl.price <= maxPrice)
-    .slice(0, 5);
-
-  const firstDate = visible[0].date.slice(5);
-  const midDate = visible[Math.floor(visible.length / 2)].date.slice(5);
-  const lastDate = visible[visible.length - 1].date.slice(5);
+  const width = Math.max(280, (boxWidth > 0 ? boxWidth : windowWidth - 32) - 24);
+  const height = Math.max(390, Math.min(500, Math.round(width * 0.92)));
+  const levelMarkers = levels.map((level) => ({
+    id: level.id,
+    price: level.price,
+    text: labelText(level),
+    color: level.price > lastPrice ? '#FCA5A5' : '#86EFAC',
+  }));
+  const gutter = Math.min(
+    118,
+    Math.max(78, ...levelMarkers.map((marker) => marker.text.length * 5.8 + 10))
+  );
+  const padLeft = 8;
+  const padTop = 12;
+  const padBottom = 22;
+  const plotW = width - padLeft - gutter;
+  const plotH = height - padTop - padBottom;
+  const prices = [
+    ...visible.map((bar) => bar.high),
+    ...visible.map((bar) => bar.low),
+    ...levelMarkers.map((marker) => marker.price),
+    lastPrice,
+  ];
+  const minPrice = Math.min(...prices);
+  const maxPrice = Math.max(...prices);
+  const span = Math.max(0.2, maxPrice - minPrice);
+  const yForPrice = (price: number) => padTop + ((maxPrice - price) / span) * plotH;
+  const labelYs = separateLabelYs(
+    levelMarkers.map((marker) => yForPrice(marker.price)),
+    16,
+    padTop + 10,
+    height - padBottom - 2
+  );
+  const lastY = yForPrice(lastPrice);
+  const stepX = plotW / visible.length;
+  const candleW = Math.max(1.4, Math.min(6, stepX * 0.62));
+  const sessionLabel = formatDisplayDate(visible[visible.length - 1].date);
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} onLayout={(event) => setBoxWidth(event.nativeEvent.layout.width)}>
       <View style={styles.legendRow}>
-        <Text style={styles.chartTitle}>SPY Daily (Last {visible.length} Sessions)</Text>
-        <View style={styles.legendItems}>
-          <View style={[styles.dot, { backgroundColor: '#60A5FA' }]} />
-          <Text style={styles.legendText}>SMA20</Text>
-          <View style={[styles.dot, { backgroundColor: '#22C55E', marginLeft: 8 }]} />
-          <Text style={styles.legendText}>Sup</Text>
-          <View style={[styles.dot, { backgroundColor: '#EF4444', marginLeft: 8 }]} />
-          <Text style={styles.legendText}>Res</Text>
+        <View style={styles.titleBlock}>
+          <Text style={styles.chartTitle}>
+            SPY {timeframe}-minute · {sessionLabel}
+          </Text>
+          <Text style={styles.chartMeta}>
+            {above.length} above · {below.length} below
+          </Text>
+        </View>
+        <View style={styles.toggle}>
+          {([5, 10] as Timeframe[]).map((option) => {
+            const active = timeframe === option;
+            return (
+              <Pressable
+                key={option}
+                onPress={() => setTimeframe(option)}
+                style={[styles.toggleBtn, active && styles.toggleBtnActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+              >
+                <Text style={[styles.toggleText, active && styles.toggleTextActive]}>{option}m</Text>
+              </Pressable>
+            );
+          })}
         </View>
       </View>
 
       <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
-        {/* Key Levels */}
-        {visibleLevels.map((lvl) => {
-          const y = yForPrice(lvl.price);
-          const color = lvl.type === 'support' ? '#22C55E' : '#EF4444';
+        <Line
+          x1={padLeft}
+          y1={lastY}
+          x2={padLeft + plotW}
+          y2={lastY}
+          stroke="#7DD3FC"
+          strokeWidth={1.5}
+        />
+        <Rect x={padLeft + 2} y={lastY - 16} width={78} height={14} rx={3} fill="#0B1120" stroke="#7DD3FC" strokeOpacity={0.7} />
+        <SvgText x={padLeft + 6} y={lastY - 5} fontSize={10} fill="#7DD3FC" fontWeight="700">
+          {`${lastPrice.toFixed(2)} LAST`}
+        </SvgText>
+
+        {levelMarkers.map((marker, index) => {
+          const y = yForPrice(marker.price);
+          const labelY = labelYs[index];
+          const textWidth = marker.text.length * 5.6 + 8;
           return (
-            <React.Fragment key={lvl.id}>
+            <React.Fragment key={marker.id}>
               <Line
                 x1={padLeft}
                 y1={y}
-                x2={width - padRight}
+                x2={padLeft + plotW}
                 y2={y}
-                stroke={color}
-                strokeOpacity={0.55}
+                stroke={marker.color}
                 strokeWidth={1}
-                strokeDasharray="4,4"
+                strokeDasharray="4,3"
+                strokeOpacity={0.9}
+              />
+              {Math.abs(labelY - y) > 7 && (
+                <Line
+                  x1={padLeft + plotW}
+                  y1={y}
+                  x2={padLeft + plotW + 6}
+                  y2={labelY - 3}
+                  stroke={marker.color}
+                  strokeWidth={0.8}
+                  strokeOpacity={0.8}
+                />
+              )}
+              <Rect
+                x={width - textWidth - 2}
+                y={labelY - 11}
+                width={textWidth}
+                height={14}
+                rx={3}
+                fill="#0B1120"
+                stroke={marker.color}
+                strokeOpacity={0.45}
               />
               <SvgText
-                x={width - padRight + 4}
-                y={y + 3}
-                fontSize={9}
-                fill={color}
-                fontWeight="600"
+                x={width - 6}
+                y={labelY}
+                fontSize={10}
+                fill={marker.color}
+                fontWeight="700"
+                textAnchor="end"
               >
-                {lvl.price.toFixed(0)}
+                {marker.text}
               </SvgText>
             </React.Fragment>
           );
         })}
 
-        {/* Candlesticks */}
-        {visible.map((c, idx) => {
-          const xCenter = padLeft + idx * stepX + stepX / 2;
-          const isUp = c.close >= c.open;
-          const color = isUp ? '#22C55E' : '#EF4444';
-          const yHigh = yForPrice(c.high);
-          const yLow = yForPrice(c.low);
-          const yOpen = yForPrice(c.open);
-          const yClose = yForPrice(c.close);
-          const bodyTop = Math.min(yOpen, yClose);
-          const bodyHeight = Math.max(1.5, Math.abs(yClose - yOpen));
-
+        {visible.map((bar, index) => {
+          const xCenter = padLeft + index * stepX + stepX / 2;
+          const up = bar.close >= bar.open;
+          const color = up ? '#22C55E' : '#EF4444';
+          const bodyTop = Math.min(yForPrice(bar.open), yForPrice(bar.close));
+          const bodyHeight = Math.max(1.2, Math.abs(yForPrice(bar.close) - yForPrice(bar.open)));
           return (
-            <React.Fragment key={c.date}>
+            <React.Fragment key={`${bar.time}`}>
               <Line
                 x1={xCenter}
-                y1={yHigh}
+                y1={yForPrice(bar.high)}
                 x2={xCenter}
-                y2={yLow}
+                y2={yForPrice(bar.low)}
                 stroke={color}
                 strokeWidth={1}
               />
@@ -135,41 +197,19 @@ export const SpyChart: React.FC<SpyChartProps> = ({
                 width={candleW}
                 height={bodyHeight}
                 fill={color}
-                rx={0.5}
               />
             </React.Fragment>
           );
         })}
 
-        {/* 20-Day SMA */}
-        {smaPoints.length > 1 && (
-          <Polyline
-            points={smaPoints.join(' ')}
-            fill="none"
-            stroke="#60A5FA"
-            strokeWidth={1.6}
-          />
-        )}
-
-        {/* X-Axis date labels */}
-        <SvgText x={padLeft} y={height - 4} fontSize={9} fill="#64748B">
-          {firstDate}
+        <SvgText x={padLeft} y={height - 5} fontSize={10} fill="#94A3B8">
+          {formatEtTime(visible[0].time)}
         </SvgText>
-        <SvgText
-          x={padLeft + plotW / 2 - 12}
-          y={height - 4}
-          fontSize={9}
-          fill="#64748B"
-        >
-          {midDate}
+        <SvgText x={padLeft + plotW / 2 - 16} y={height - 5} fontSize={10} fill="#94A3B8">
+          {formatEtTime(visible[Math.floor(visible.length / 2)].time)}
         </SvgText>
-        <SvgText
-          x={width - padRight - 26}
-          y={height - 4}
-          fontSize={9}
-          fill="#64748B"
-        >
-          {lastDate}
+        <SvgText x={padLeft + plotW - 36} y={height - 5} fontSize={10} fill="#94A3B8">
+          {formatEtTime(visible[visible.length - 1].time)}
         </SvgText>
       </Svg>
     </View>
@@ -188,25 +228,47 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: 8,
+    gap: 8,
+  },
+  titleBlock: {
+    flex: 1,
   },
   chartTitle: {
     color: '#E2E8F0',
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
   },
-  legendItems: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  dot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    marginRight: 4,
-  },
-  legendText: {
+  chartMeta: {
     color: '#94A3B8',
     fontSize: 11,
+    marginTop: 2,
+  },
+  empty: {
+    color: '#94A3B8',
+    fontSize: 13,
+    marginTop: 8,
+  },
+  toggle: {
+    flexDirection: 'row',
+    backgroundColor: '#0F172A',
+    borderRadius: 9,
+    padding: 2,
+  },
+  toggleBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+  toggleBtnActive: {
+    backgroundColor: '#0284C7',
+  },
+  toggleText: {
+    color: '#94A3B8',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  toggleTextActive: {
+    color: '#F8FAFC',
   },
 });
