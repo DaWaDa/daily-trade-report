@@ -13,8 +13,13 @@ on:
     - cron: '30 0 * * 2-6'
   workflow_dispatch:
 
+# contents: write commits the snapshot. pages + id-token deploy that same run.
+# A push made with GITHUB_TOKEN does not start deploy-web.yml, so this workflow
+# deploys Pages itself whenever it actually publishes a new snapshot.
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: daily-report
@@ -23,9 +28,13 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.commit.outputs.published }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: First_Run
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -43,14 +52,49 @@ jobs:
         run: npx tsx scripts/generate-daily-report.ts ${{ github.event_name == 'workflow_dispatch' && '--force' || '' }}
 
       - name: Commit report
+        id: commit
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add public/reports/latest.json
           if git diff --cached --quiet; then
-            echo "No report change to publish."
+            echo "No report change to publish. Skipping the Pages deploy."
+            echo "published=false" >> "$GITHUB_OUTPUT"
           else
             date=$(node -e "const r=require('./public/reports/latest.json'); process.stdout.write(r.dailyAssessments[0].forecastDate)")
             git commit -m "Publish SPY report for ${date}"
-            git push
+            # checkout leaves a detached HEAD; push the new commit onto First_Run.
+            git push origin HEAD:First_Run
+            echo "published=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # Build from this workspace. A later checkout of github.sha would miss the
+      # commit just pushed, because the schedule SHA is the branch tip at start.
+      - name: Export web build
+        if: steps.commit.outputs.published == 'true'
+        run: npx expo export -p web
+
+      - name: Add SPA fallback
+        if: steps.commit.outputs.published == 'true'
+        run: cp dist/index.html dist/404.html
+
+      - name: Upload Pages artifact
+        if: steps.commit.outputs.published == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

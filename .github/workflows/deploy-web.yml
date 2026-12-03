@@ -1,5 +1,9 @@
 name: Deploy web app
 
+# Push deploys for human and merge commits. Do not add a workflow_run trigger
+# on "Publish daily report": that workflow deploys Pages itself after it
+# commits. A GITHUB_TOKEN push does not start this workflow, and a second
+# trigger here would deploy the same snapshot twice.
 on:
   push:
     branches:
