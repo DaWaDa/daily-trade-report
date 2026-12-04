@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Line, Rect, Text as SvgText } from 'react-native-svg';
-import { ExpiryBook, formatExposure, OptionsPositioning } from '../analysis/greeks';
+import { ExpiryBook, formatExposure, OptionsPositioning, StrikeExposure } from '../analysis/greeks';
+import { barIndexAt, tooltipOrigin } from './gexTooltip';
 
 interface OptionsPanelProps {
   positioning: OptionsPositioning | null | undefined;
@@ -83,15 +84,46 @@ function Stat({ label, value, color }: { label: string; value: string; color: st
   );
 }
 
+function pointerX(event: { nativeEvent: { locationX?: number; offsetX?: number } }): number {
+  const native = event.nativeEvent;
+  if (typeof native.locationX === 'number' && Number.isFinite(native.locationX)) return native.locationX;
+  if (typeof native.offsetX === 'number' && Number.isFinite(native.offsetX)) return native.offsetX;
+  return Number.NaN;
+}
+
+function pointerKind(event: { nativeEvent: { pointerType?: string } }): string {
+  return event.nativeEvent.pointerType ?? 'mouse';
+}
+
 function GexBars({ book, spot }: { book: ExpiryBook; spot: number }) {
   const windowWidth = useWindowDimensions().width;
   const [boxWidth, setBoxWidth] = useState(0);
+  const [hover, setHover] = useState<number | null>(null);
+  const [pinned, setPinned] = useState<number | null>(null);
+  const chartRef = useRef<React.ComponentRef<typeof View>>(null);
   const rows = useMemo(
     () => book.byStrike.filter((row) => Math.abs(row.strike - spot) / spot <= 0.05),
     [book.byStrike, spot]
   );
+
+  useEffect(() => {
+    setHover(null);
+    setPinned(null);
+  }, [book, spot]);
+
+  useEffect(() => {
+    if (pinned === null || typeof window === 'undefined') return;
+    const dismiss = (event: PointerEvent) => {
+      const node = chartRef.current as unknown as { contains?: (target: EventTarget | null) => boolean } | null;
+      if (node?.contains?.(event.target)) return;
+      setPinned(null);
+    };
+    window.addEventListener('pointerdown', dismiss);
+    return () => window.removeEventListener('pointerdown', dismiss);
+  }, [pinned]);
+
   if (rows.length === 0) return <Text style={styles.note}>No strikes inside 5% of spot.</Text>;
-  const width = Math.max(280, (boxWidth > 0 ? boxWidth : windowWidth - 64));
+  const width = Math.max(280, boxWidth > 0 ? boxWidth : windowWidth - 64);
   const height = 168;
   const padLeft = 8;
   const padRight = 8;
@@ -103,42 +135,89 @@ function GexBars({ book, spot }: { book: ExpiryBook; spot: number }) {
   const zeroY = padTop + plotH / 2;
   const step = plotW / rows.length;
   const labelEvery = Math.max(1, Math.ceil(rows.length / 6));
+  const activeIndex = hover ?? pinned;
+  const active = activeIndex === null ? null : rows[activeIndex] ?? null;
+  const tip = active === null || activeIndex === null ? null : placeTip(active, activeIndex);
+
+  function indexAt(x: number): number | null {
+    return barIndexAt(x, padLeft, step, rows.length);
+  }
+
+  function placeTip(row: StrikeExposure, index: number) {
+    const barH = Math.max(1, (Math.abs(row.netGex) / peak) * (plotH / 2 - 2));
+    const barTop = row.netGex >= 0 ? zeroY - barH : zeroY;
+    return {
+      row,
+      ...tooltipOrigin({
+        barCenter: padLeft + index * step + step / 2,
+        barTop,
+        barBottom: barTop + barH,
+        positive: row.netGex >= 0,
+        tipWidth: 148,
+        tipHeight: 62,
+        chartWidth: width,
+        chartHeight: height,
+      }),
+    };
+  }
 
   return (
     <View onLayout={(event) => setBoxWidth(event.nativeEvent.layout.width)}>
       <Text style={styles.chartTitle}>Net GEX by strike · ±5% of spot</Text>
-      <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
-        <Line x1={padLeft} y1={zeroY} x2={width - padRight} y2={zeroY} stroke="#334155" strokeWidth={1} />
-        {rows.map((row, index) => {
-          const barH = (Math.abs(row.netGex) / peak) * (plotH / 2 - 2);
-          const x = padLeft + index * step + step * 0.15;
-          const y = row.netGex >= 0 ? zeroY - barH : zeroY;
-          return (
-            <Rect
-              key={row.strike}
-              x={x}
-              y={y}
-              width={Math.max(1.5, step * 0.7)}
-              height={Math.max(1, barH)}
-              fill={row.netGex >= 0 ? '#4ADE80' : '#F87171'}
-              opacity={0.9}
-            />
-          );
-        })}
-        {rows.map((row, index) =>
-          index % labelEvery === 0 ? (
-            <SvgText
-              key={`lbl-${row.strike}`}
-              x={padLeft + index * step}
-              y={height - 6}
-              fontSize={9}
-              fill="#94A3B8"
-            >
-              {row.strike.toFixed(0)}
-            </SvgText>
-          ) : null
-        )}
-      </Svg>
+      <View
+        accessibilityRole="adjustable"
+        accessibilityLabel="Net gamma by strike. Hover or tap a bar for its strike, GEX, and delta."
+        ref={chartRef}
+        style={[styles.chartHit, { width, height }]}
+        onPointerMove={(event) => setHover(indexAt(pointerX(event)))}
+        onPointerLeave={(event) => {
+          setHover(null);
+          if (pointerKind(event) !== 'touch') setPinned(null);
+        }}
+        onPointerDown={(event) => {
+          event.stopPropagation();
+          setPinned(indexAt(pointerX(event)));
+        }}
+      >
+        <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+          <Line x1={padLeft} y1={zeroY} x2={width - padRight} y2={zeroY} stroke="#334155" strokeWidth={1} />
+          {rows.map((row, index) => {
+            const barH = Math.max(1, (Math.abs(row.netGex) / peak) * (plotH / 2 - 2));
+            const x = padLeft + index * step + step * 0.15;
+            const y = row.netGex >= 0 ? zeroY - barH : zeroY;
+            const selected = index === activeIndex;
+            return (
+              <Rect
+                key={row.strike}
+                x={x}
+                y={y}
+                width={Math.max(1.5, step * 0.7)}
+                height={barH}
+                fill={row.netGex >= 0 ? '#4ADE80' : '#F87171'}
+                opacity={selected ? 1 : 0.9}
+                stroke={selected ? '#F8FAFC' : 'none'}
+                strokeWidth={selected ? 1 : 0}
+              />
+            );
+          })}
+          {rows.map((row, index) =>
+            index % labelEvery === 0 ? (
+              <SvgText key={`lbl-${row.strike}`} x={padLeft + index * step} y={height - 6} fontSize={9} fill="#94A3B8">
+                {row.strike.toFixed(0)}
+              </SvgText>
+            ) : null
+          )}
+        </Svg>
+        {tip ? (
+          <View pointerEvents="none" style={[styles.tip, { left: tip.left, top: tip.top }]}>
+            <Text style={styles.tipStrike}>${tip.row.strike.toFixed(2)}</Text>
+            <Text style={[styles.tipValue, { color: tip.row.netGex >= 0 ? '#4ADE80' : '#F87171' }]}>
+              GEX {formatExposure(tip.row.netGex)}
+            </Text>
+            <Text style={styles.tipDex}>DEX {formatExposure(tip.row.netDex)}</Text>
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -211,6 +290,38 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 10,
     marginBottom: 4,
+  },
+  chartHit: {
+    position: 'relative',
+    cursor: 'pointer',
+  },
+  tip: {
+    position: 'absolute',
+    width: 148,
+    minHeight: 58,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#020617',
+    borderWidth: 1,
+    borderColor: '#334155',
+    zIndex: 2,
+  },
+  tipStrike: {
+    color: '#F8FAFC',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  tipValue: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  tipDex: {
+    color: '#7DD3FC',
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 1,
   },
   toggle: {
     flexDirection: 'row',
