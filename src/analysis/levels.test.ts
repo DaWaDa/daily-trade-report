@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { IntradayBar } from '../types/trading';
 import { instantAtZone, isNyseTradingDay, NEW_YORK_ZONE, nextTradingDay } from '../utils/dates';
-import { buildChartLevels, countDirectionalLevels, roundToHalfDollar } from './levels';
+import { buildChartLevels, countDirectionalLevels, roundToHalfDollar, sanitizeBars } from './levels';
 
 function tradingDay(): string {
   let cursor = '2026-08-03';
@@ -117,4 +117,13 @@ test('a bad hourly wick does not become a key level', () => {
   assert.equal(countDirectionalLevels(levels, 100).above, 4);
   assert.equal(countDirectionalLevels(levels, 100).below, 4);
   assert.ok(levels.every((level) => level.price > 90));
+});
+
+test('a zero-volume print with a huge range is dropped', () => {
+  const kept = sanitizeBars([
+    { open: 740, high: 741, low: 739, close: 740, volume: 1000 },
+    { open: 694, high: 739, low: 694, close: 739, volume: 0 },
+  ]);
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].close, 740);
 });
