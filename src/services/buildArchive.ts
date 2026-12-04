@@ -143,6 +143,7 @@ export function buildSpyArchive(
     keyLevels: chartLevels,
     optionChain: bundle.optionChain ?? null,
     options: positioning,
+    marketBriefing: bundle.marketBriefing ?? null,
     patterns,
     patternFrequencies: computePatternFrequencies(patterns),
     dailyAssessments: scoreAssessments([current, ...history], daily, now),
@@ -157,6 +158,7 @@ export function retargetArchive(archive: SpyArchive, now: Date): SpyArchive {
       intraday5m: archive.intraday5m ?? [],
       dataSource: archive.dataSource,
       optionChain: archive.optionChain ?? null,
+      marketBriefing: archive.marketBriefing ?? null,
     },
     now,
     { initializedAt: archive.initializedAt, generatedAt: archive.generatedAt }

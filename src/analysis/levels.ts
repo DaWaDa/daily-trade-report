@@ -33,11 +33,14 @@ function centsKey(price: number): number {
  * Drop a wick only when it is a bad print: more than 2% of price beyond the
  * candle body and more than four times that body. Normal SPY wicks stay put.
  */
-export function sanitizeBars<T extends { open: number; high: number; low: number; close: number }>(
+export function sanitizeBars<T extends { open: number; high: number; low: number; close: number; volume?: number }>(
   bars: T[]
 ): T[] {
   if (bars.length === 0) return [];
-  return bars.map((bar) => {
+  const usable = bars.filter(
+    (bar) => !((bar.volume ?? 1) === 0 && bar.high - bar.low > Math.abs(bar.close) * 0.02)
+  );
+  return usable.map((bar) => {
     const bodyHigh = Math.max(bar.open, bar.close);
     const bodyLow = Math.min(bar.open, bar.close);
     const body = Math.max(bar.close * 0.0005, bodyHigh - bodyLow);

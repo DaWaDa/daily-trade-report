@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { MarketNewsPanel } from './src/components/MarketNewsPanel';
 import { OptionsPanel } from './src/components/OptionsPanel';
 import { SpyChart } from './src/components/SpyChart';
 import {
@@ -29,7 +30,7 @@ import {
   predictionSessionDate,
 } from './src/utils/dates';
 
-type TabKey = 'report' | 'patterns' | 'levels' | 'archive';
+type TabKey = 'report' | 'patterns' | 'levels' | 'news' | 'archive';
 
 function directionColor(direction: DirectionBias): string {
   if (direction === 'BULLISH') return '#22C55E';
@@ -235,6 +236,11 @@ function MainApp() {
       >
         {activeTab === 'report' && (
           <>
+            {archive.marketBriefing?.banner ? (
+              <View style={styles.alertBanner}>
+                <Text style={styles.alertBannerText}>{archive.marketBriefing.banner}</Text>
+              </View>
+            ) : null}
             {/* Direction Signal Card */}
             <View
               style={[
@@ -394,6 +400,8 @@ function MainApp() {
           </>
         )}
 
+        {activeTab === 'news' && <MarketNewsPanel briefing={archive.marketBriefing} />}
+
         {activeTab === 'levels' && (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>SPY Key Support & Resistance Levels</Text>
@@ -552,6 +560,7 @@ function MainApp() {
             { key: 'report', label: 'Report' },
             { key: 'patterns', label: 'Patterns' },
             { key: 'levels', label: 'Key Levels' },
+            { key: 'news', label: 'News' },
             { key: 'archive', label: 'Archive' },
           ] as Array<{ key: TabKey; label: string }>
         ).map((tab) => {
@@ -562,7 +571,7 @@ function MainApp() {
               style={styles.tabItem}
               onPress={() => setActiveTab(tab.key)}
             >
-              <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+              <Text style={[styles.tabLabel, active && styles.tabLabelActive]} numberOfLines={1}>
                 {tab.label}
               </Text>
               {active && <View style={styles.tabIndicator} />}
@@ -1023,9 +1032,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  alertBanner: {
+    backgroundColor: 'rgba(245, 158, 11, 0.16)',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  alertBannerText: {
+    color: '#FDE68A',
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
   tabLabel: {
     color: '#64748B',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
   },
   tabLabelActive: {

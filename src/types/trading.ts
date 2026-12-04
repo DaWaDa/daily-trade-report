@@ -1,4 +1,5 @@
 import type { OptionChainInput, OptionsPositioning } from '../analysis/greeks';
+import type { MarketBriefing } from '../services/marketBriefing';
 
 export type { OptionChainInput, OptionsPositioning };
 
@@ -110,6 +111,7 @@ export interface SpyArchive {
   /** Compact chain used to recompute dealer exposure at the latest spot. */
   optionChain?: OptionChainInput | null;
   options?: OptionsPositioning | null;
+  marketBriefing?: MarketBriefing | null;
   patterns: DetectedPattern[];
   patternFrequencies: PatternFrequency[];
   dailyAssessments: DailyAssessment[]; // newest first

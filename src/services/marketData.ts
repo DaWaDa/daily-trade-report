@@ -1,6 +1,7 @@
 import { Candle, DataSourceMode, IntradayBar } from '../types/trading';
 import { etMinutes, sessionDateEt, zonedParts, NEW_YORK_ZONE } from '../utils/dates';
 import type { OptionChainInput } from '../analysis/greeks';
+import { fetchMarketBriefing, type MarketBriefing } from './marketBriefing';
 import { fetchSpyOptionChain } from './yahooOptions';
 
 const CHART_URL = 'https://query1.finance.yahoo.com/v8/finance/chart/SPY';
@@ -11,6 +12,7 @@ export interface MarketBundle {
   intraday5m: IntradayBar[];
   dataSource: DataSourceMode;
   optionChain?: OptionChainInput | null;
+  marketBriefing?: MarketBriefing | null;
 }
 
 interface YahooChartResponse {
@@ -157,16 +159,16 @@ export async function fetchSpyBundle(): Promise<MarketBundle> {
     throw new Error('Insufficient SPY daily candles');
   }
   let optionChain: OptionChainInput | null = null;
-  try {
-    optionChain = await fetchSpyOptionChain();
-  } catch {
-    optionChain = null;
-  }
+  let marketBriefing: MarketBriefing | null = null;
+  const [optionsResult, briefingResult] = await Promise.allSettled([fetchSpyOptionChain(), fetchMarketBriefing()]);
+  if (optionsResult.status === 'fulfilled') optionChain = optionsResult.value;
+  if (briefingResult.status === 'fulfilled') marketBriefing = briefingResult.value;
   return {
     daily,
     hourly: parseIntradayBars(hourlyRaw, 60),
     intraday5m: parseIntradayBars(fiveRaw, 5),
     dataSource: 'yahoo',
     optionChain,
+    marketBriefing,
   };
 }

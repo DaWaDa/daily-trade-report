@@ -102,6 +102,7 @@ export async function simulateNextTradingDayUpdate(
     intraday5m: [...(archive.intraday5m ?? []), ...synth.intraday5m],
     dataSource: archive.dataSource,
     optionChain: archive.optionChain ?? null,
+    marketBriefing: archive.marketBriefing ?? null,
   };
   const updated = buildSpyArchive(bundle, new Date(), {
     initializedAt: archive.initializedAt,
