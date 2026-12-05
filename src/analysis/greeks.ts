@@ -272,7 +272,8 @@ function bookFor(
 ): ExpiryBook {
   const rows = exposuresFor(contracts, spot, now, rate, dividendYield);
   const strikes = rows.map((row) => row.strike);
-  const nearMoney = rows.filter((row) => Math.abs(row.strike - spot) / spot <= 0.06);
+  // Keep the widest ladder the chart can show (±15%) so the range control is not empty.
+  const nearMoney = rows.filter((row) => Math.abs(row.strike - spot) / spot <= 0.15);
   return {
     expiration,
     dte,
