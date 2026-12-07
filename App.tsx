@@ -120,8 +120,15 @@ function MainApp() {
   const handleRefresh = async () => {
     if (updating) return;
     setUpdating(true);
+    setStatusMessage('Refreshing…');
     try {
       await refresh();
+    } catch {
+      setStatusMessage(
+        archive
+          ? `Couldn't refresh. Showing the report from ${formatPacificStamp(archive.generatedAt)}.`
+          : "Couldn't refresh. No report is available."
+      );
     } finally {
       setUpdating(false);
     }
@@ -223,8 +230,10 @@ function MainApp() {
       </View>
 
       {statusMessage && (
-        <View style={styles.statusBanner}>
-          <Text style={styles.statusBannerText}>{statusMessage}</Text>
+        <View style={[styles.statusBanner, statusMessage.startsWith("Couldn't") && styles.statusBannerError]}>
+          <Text style={[styles.statusBannerText, statusMessage.startsWith("Couldn't") && styles.statusBannerErrorText]}>
+            {statusMessage}
+          </Text>
         </View>
       )}
 
@@ -283,7 +292,7 @@ function MainApp() {
                 disabled={updating}
               >
                 <Text style={styles.primaryBtnText}>
-                  {updating ? 'Updating...' : 'Refresh report'}
+                  {updating ? 'Refreshing…' : 'Refresh report'}
                 </Text>
               </Pressable>
             </View>
@@ -674,6 +683,12 @@ const styles = StyleSheet.create({
     color: '#93C5FD',
     fontSize: 12,
     fontWeight: '500',
+  },
+  statusBannerError: {
+    backgroundColor: '#451a1a',
+  },
+  statusBannerErrorText: {
+    color: '#FCA5A5',
   },
   scroll: {
     flex: 1,

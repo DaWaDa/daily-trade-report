@@ -1,10 +1,9 @@
-import { Platform } from 'react-native';
 import { SpyArchive } from '../types/trading';
 import { buildSpyArchive, retargetArchive } from './buildArchive';
 import { buildSimulatedBundle, generateNextSimulatedCandle, synthesizeIntraday } from './fallbackData';
 import { getItem, removeItem, setItem } from './kv';
 import { fetchSpyBundle, type MarketBundle } from './marketData';
-import { fetchPublishedReport } from './publishedReport';
+import { describeRefresh, fetchPublishedReport } from './publishedReport';
 
 const ARCHIVE_STORAGE_KEY = '@daily_trade_report/spy_archive_v2';
 const ARCHIVE_VERSION = 2;
@@ -60,34 +59,29 @@ function newerArchive(published: SpyArchive | null, cached: SpyArchive | null): 
 }
 
 export async function loadReport(now: Date = new Date()): Promise<{ archive: SpyArchive; message: string }> {
-  const cached = await loadSpyArchive();
-
-  if (Platform.OS !== 'web') {
-    try {
-      const live = await fetchSpyBundle();
-      const archive = buildSpyArchive(live, now);
-      await saveSpyArchive(archive);
-      return { archive, message: 'Updated from Yahoo Finance.' };
-    } catch {
-      // Fall through to the published snapshot or the on-device cache.
-    }
+  try {
+    const live = await fetchSpyBundle();
+    const archive = buildSpyArchive(live, now);
+    await saveSpyArchive(archive);
+    return { archive, message: describeRefresh('live', archive.generatedAt) };
+  } catch {
+    // Yahoo does not send CORS headers, so the public Pages app cannot recompute
+    // quotes in the browser. Reload the published snapshot instead of a secret.
   }
 
+  const cached = await loadSpyArchive();
   const published = await fetchPublishedReport();
   const seed = newerArchive(published, cached);
   if (seed) {
     const archive = retargetArchive(seed, now);
     await saveSpyArchive(archive);
-    const message =
-      published && seed === published
-        ? 'Showing the published SPY report.'
-        : 'Showing the saved report.';
-    return { archive, message };
+    const source = published && seed === published ? 'published' : 'saved';
+    return { archive, message: describeRefresh(source, seed.generatedAt) };
   }
 
   const archive = buildSpyArchive(buildSimulatedBundle(now), now);
   await saveSpyArchive(archive);
-  return { archive, message: 'Market data was unavailable, so this is offline sample data.' };
+  return { archive, message: describeRefresh('offline', archive.generatedAt) };
 }
 
 export async function simulateNextTradingDayUpdate(

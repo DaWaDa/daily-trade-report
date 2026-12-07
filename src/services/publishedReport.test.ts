@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { publishedReportUrl } from './publishedReport';
+import { describeRefresh, publishedReportUrl } from './publishedReport';
 
 test('the published report sits next to the GitHub Pages bundle', () => {
   const page = 'https://dawada.github.io/daily-trade-report/';
@@ -14,6 +14,16 @@ test('the published report sits next to the GitHub Pages bundle', () => {
     publishedReportUrl('https://dawada.github.io/daily-trade-report', script),
     'https://dawada.github.io/daily-trade-report/reports/latest.json'
   );
+});
+
+test('refresh copy names the Pacific time and an error', () => {
+  const live = describeRefresh('live', '2026-12-07T14:59:27.864Z');
+  assert.match(live, /^Updated at /);
+  assert.match(live, /PT|PST|PDT/);
+  const published = describeRefresh('published', '2026-12-07T14:59:27.864Z');
+  assert.match(published, /^Updated at /);
+  assert.match(published, /published snapshot/);
+  assert.match(describeRefresh('saved', '2026-12-07T14:59:27.864Z'), /^Couldn't refresh/);
 });
 
 test('a local page without the export bundle uses the page directory', () => {

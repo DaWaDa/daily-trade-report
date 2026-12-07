@@ -2,15 +2,14 @@ name: Publish daily report
 
 on:
   schedule:
-    # 5:30 AM Pacific. Cron is UTC: 12:30 during PDT, 13:30 during PST.
-    # The script ignores the slot that is not 5:25–5:59 AM America/Los_Angeles,
-    # and it skips weekends and NYSE holidays.
-    - cron: '30 12 * * 1-5'
-    - cron: '30 13 * * 1-5'
-    # 4:30 PM Pacific publishes the next session so a refresh after the close
-    # is not stuck on the morning snapshot. PDT = 23:30 UTC, PST = 00:30 UTC.
-    - cron: '30 23 * * 1-5'
-    - cron: '30 0 * * 2-6'
+    # Backup slots every 30 minutes. GitHub often starts cron hours late or
+    # drops a slot, and the script publishes whenever that session's snapshot
+    # is still missing. These hours cover 5:25 AM–noon and 4:30–9:30 PM
+    # Pacific in both PST and PDT. Weekends and holidays no-op in the script.
+    # workflow_dispatch always passes --force.
+    - cron: '*/30 12-19 * * 1-5'
+    - cron: '*/30 23 * * 1-5'
+    - cron: '*/30 0-4 * * 2-6'
   workflow_dispatch:
 
 # contents: write commits the snapshot. pages + id-token deploy that same run.
