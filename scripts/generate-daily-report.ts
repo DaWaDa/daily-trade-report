@@ -4,10 +4,8 @@ import { buildSpyArchive } from '../src/services/buildArchive';
 import { fetchSpyBundle } from '../src/services/marketData';
 import { countDirectionalLevels } from '../src/analysis/levels';
 import {
-  isNyseTradingDay,
-  pacificDateIso,
   predictionSessionDate,
-  scheduledSlot,
+  publishDecision,
 } from '../src/utils/dates';
 
 const REPORT_PATH = 'public/reports/latest.json';
@@ -18,36 +16,27 @@ async function main(): Promise<void> {
   const target = predictionSessionDate(now);
 
   if (!force) {
-    const slot = scheduledSlot(now);
-    if (!slot) {
-      console.log(`Skip: ${now.toISOString()} is outside the 5:30 AM and 4:30 PM Pacific windows.`);
-      return;
-    }
-    const day = pacificDateIso(now);
-    if (!isNyseTradingDay(day)) {
-      console.log(`Skip: ${day} is not an NYSE trading day.`);
-      return;
-    }
+    let existing: { forecastDate?: string; generatedAt?: string } | null = null;
     if (existsSync(REPORT_PATH)) {
       try {
-        const existing = JSON.parse(readFileSync(REPORT_PATH, 'utf8')) as {
+        const parsed = JSON.parse(readFileSync(REPORT_PATH, 'utf8')) as {
           generatedAt?: string;
           dailyAssessments?: Array<{ forecastDate?: string }>;
         };
-        const age = now.getTime() - Date.parse(existing.generatedAt ?? '');
-        if (
-          existing.dailyAssessments?.[0]?.forecastDate === target &&
-          age >= 0 &&
-          age < 3 * 60 * 60 * 1000
-        ) {
-          console.log(`Skip: ${target} was published ${Math.round(age / 60000)} minutes ago.`);
-          return;
-        }
+        existing = {
+          forecastDate: parsed.dailyAssessments?.[0]?.forecastDate,
+          generatedAt: parsed.generatedAt,
+        };
       } catch {
-        // A corrupt snapshot is rewritten below.
+        existing = null;
       }
     }
-    console.log(`Publishing the ${slot} report for ${target}.`);
+    const reason = publishDecision(now, existing);
+    if (!reason) {
+      console.log(`Skip: ${now.toISOString()} does not need a new ${target} snapshot.`);
+      return;
+    }
+    console.log(`Publishing the ${reason} report for ${target}.`);
   } else {
     console.log(`Forced publish for ${target}.`);
   }

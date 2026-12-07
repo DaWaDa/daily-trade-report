@@ -7,11 +7,11 @@
  *   (Friday evening skips the weekend, and a Monday holiday).
  * - On weekends and full-day market holidays, the next open session.
  *
- * The published report is generated at 5:30 AM Pacific on trading days.
- * GitHub Actions cron is UTC, so the morning run is 12:30 UTC while
- * daylight time is in effect and 13:30 UTC while standard time is in effect.
- * Pacific wall time is resolved with America/Los_Angeles, which follows
- * the PST/PDT change. Early-close days are still trading days.
+ * The published report is generated at 5:30 AM Pacific on trading days and
+ * again after the 4:30 PM Pacific close. GitHub cron is UTC and often late,
+ * so a delayed run still publishes when the snapshot for that session is
+ * missing. Pacific wall time uses America/Los_Angeles, which follows the
+ * PST/PDT change. Early-close days are still trading days.
  */
 
 export const PACIFIC_ZONE = 'America/Los_Angeles';
@@ -220,10 +220,58 @@ export function isRolloverPublishTime(now: Date): boolean {
   return minutes >= ROLLOVER_MINUTES && minutes < ROLLOVER_PUBLISH_END_MINUTES;
 }
 
-export function scheduledSlot(now: Date): 'morning' | 'rollover' | null {
-  if (isReportGenerationTime(now)) return 'morning';
-  if (isRolloverPublishTime(now)) return 'rollover';
-  return null;
+export function scheduledSlot(
+  now: Date,
+  existing?: { forecastDate?: string; generatedAt?: string } | null
+): 'morning' | 'rollover' | null {
+  return publishDecision(now, existing ?? null);
+}
+
+/**
+ * Publish when the session snapshot is missing, including after a late cron.
+ * Before 5:25 AM Pacific, on weekends, and on NYSE holidays, do nothing.
+ * A morning snapshot is current once it was generated today at or after 5:25 AM.
+ * The after-close snapshot is current once it was generated today at or after 4:30 PM.
+ */
+export function publishDecision(
+  now: Date,
+  existing: { forecastDate?: string; generatedAt?: string } | null
+): 'morning' | 'rollover' | null {
+  const parts = pacificParts(now);
+  const today = isoDate(parts.year, parts.month, parts.day);
+  if (!isNyseTradingDay(today)) return null;
+  const minutes = parts.hour * 60 + parts.minute;
+  if (minutes < GENERATION_START_MINUTES) return null;
+
+  const target = predictionSessionDate(now);
+  const generatedMinutes = minutesOnPacificDay(existing?.generatedAt, today);
+  if (minutes < ROLLOVER_MINUTES) {
+    if (
+      existing?.forecastDate === target &&
+      generatedMinutes !== null &&
+      generatedMinutes >= GENERATION_START_MINUTES
+    ) {
+      return null;
+    }
+    return 'morning';
+  }
+  if (
+    existing?.forecastDate === target &&
+    generatedMinutes !== null &&
+    generatedMinutes >= ROLLOVER_MINUTES
+  ) {
+    return null;
+  }
+  return 'rollover';
+}
+
+function minutesOnPacificDay(iso: string | undefined, today: string): number | null {
+  if (!iso) return null;
+  const instant = new Date(iso);
+  if (Number.isNaN(instant.getTime())) return null;
+  const parts = pacificParts(instant);
+  if (isoDate(parts.year, parts.month, parts.day) !== today) return null;
+  return parts.hour * 60 + parts.minute;
 }
 
 export function formatPacificStamp(iso: string): string {

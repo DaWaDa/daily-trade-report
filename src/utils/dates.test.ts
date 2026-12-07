@@ -9,6 +9,7 @@ import {
   pacificDateIso,
   pacificParts,
   predictionSessionDate,
+  publishDecision,
   scheduledSlot,
 } from './dates';
 
@@ -121,7 +122,14 @@ describe('DST and UTC cron slots', () => {
     assert.equal(pacificParts(wrongSlot).hour, 6);
     assert.equal(pacificParts(wrongSlot).minute, 30);
     assert.equal(isReportGenerationTime(wrongSlot), false);
-    assert.equal(scheduledSlot(wrongSlot), null);
+    assert.equal(scheduledSlot(wrongSlot), 'morning');
+    assert.equal(
+      scheduledSlot(wrongSlot, {
+        forecastDate: '2026-03-09',
+        generatedAt: '2026-03-09T12:40:00.000Z',
+      }),
+      null
+    );
     assert.equal(predictionSessionDate(wrongSlot), '2026-03-09');
   });
 
@@ -165,5 +173,36 @@ describe('DST and UTC cron slots', () => {
     assert.equal(predictionSessionDate(pst), '2026-01-06');
     assert.equal(pacificParts(pstWrong).hour, 15);
     assert.equal(isRolloverPublishTime(pstWrong), false);
+  });
+});
+
+describe('late cron still publishes a stale session', () => {
+  test('a morning run hours after 5:30 publishes until today has been generated', () => {
+    const late = new Date(Date.UTC(2026, 11, 7, 16, 0));
+    assert.equal(publishDecision(late, { forecastDate: '2026-12-04', generatedAt: '2026-12-04T13:30:00.000Z' }), 'morning');
+    assert.equal(
+      publishDecision(late, { forecastDate: '2026-12-07', generatedAt: '2026-12-07T13:40:00.000Z' }),
+      null
+    );
+  });
+
+  test('Friday night after a delayed close cron publishes Monday, then stops', () => {
+    const late = new Date(Date.UTC(2026, 11, 5, 4, 35));
+    assert.equal(pacificDateIso(late), '2026-12-04');
+    assert.equal(
+      publishDecision(late, { forecastDate: '2026-12-04', generatedAt: '2026-12-04T13:30:00.000Z' }),
+      'rollover'
+    );
+    assert.equal(
+      publishDecision(late, { forecastDate: '2026-12-07', generatedAt: '2026-12-05T01:00:00.000Z' }),
+      null
+    );
+  });
+
+  test('a Saturday retry and a pre-5:25 AM run do not publish', () => {
+    const saturday = new Date(Date.UTC(2026, 11, 5, 16, 0));
+    const early = new Date(Date.UTC(2026, 11, 7, 13, 0));
+    assert.equal(publishDecision(saturday, null), null);
+    assert.equal(publishDecision(early, null), null);
   });
 });
