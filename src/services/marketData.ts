@@ -6,6 +6,11 @@ import { fetchSpyOptionChain } from './yahooOptions';
 
 const CHART_URL = 'https://query1.finance.yahoo.com/v8/finance/chart/SPY';
 
+export function symbolChartUrl(symbol: string, interval: string, range: string): string {
+  const params = new URLSearchParams({ range, interval, includePrePost: 'false' });
+  return `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?${params.toString()}`;
+}
+
 export interface MarketBundle {
   daily: Candle[];
   hourly: IntradayBar[];
@@ -13,6 +18,8 @@ export interface MarketBundle {
   dataSource: DataSourceMode;
   optionChain?: OptionChainInput | null;
   marketBriefing?: MarketBriefing | null;
+  /** Latest daily ^VIX close. Null when Yahoo does not return it. */
+  vixClose?: number | null;
 }
 
 interface YahooChartResponse {
@@ -160,9 +167,19 @@ export async function fetchSpyBundle(): Promise<MarketBundle> {
   }
   let optionChain: OptionChainInput | null = null;
   let marketBriefing: MarketBriefing | null = null;
-  const [optionsResult, briefingResult] = await Promise.allSettled([fetchSpyOptionChain(), fetchMarketBriefing()]);
+  let vixClose: number | null = null;
+  const [optionsResult, briefingResult, vixResult] = await Promise.allSettled([
+    fetchSpyOptionChain(),
+    fetchMarketBriefing(),
+    fetchYahooChart(symbolChartUrl('^VIX', '1d', '10d')),
+  ]);
   if (optionsResult.status === 'fulfilled') optionChain = optionsResult.value;
   if (briefingResult.status === 'fulfilled') marketBriefing = briefingResult.value;
+  if (vixResult.status === 'fulfilled') {
+    const vixCandles = parseDailyCandles(vixResult.value);
+    const last = vixCandles[vixCandles.length - 1];
+    vixClose = last && last.close > 0 ? last.close : null;
+  }
   return {
     daily,
     hourly: parseIntradayBars(hourlyRaw, 60),
@@ -170,5 +187,6 @@ export async function fetchSpyBundle(): Promise<MarketBundle> {
     dataSource: 'yahoo',
     optionChain,
     marketBriefing,
+    vixClose,
   };
 }

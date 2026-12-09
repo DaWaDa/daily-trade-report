@@ -17,6 +17,7 @@ export function ScenariosCard({
   confidence,
   releases,
   fomcDecisionDates,
+  vixClose,
 }: {
   daily: Candle[];
   intraday: IntradayBar[];
@@ -25,6 +26,7 @@ export function ScenariosCard({
   confidence: number;
   releases?: Array<{ title: string; date: string; timePt: string }>;
   fomcDecisionDates?: string[];
+  vixClose?: number | null;
 }) {
   const card = useMemo(
     () =>
@@ -36,8 +38,9 @@ export function ScenariosCard({
         confidence,
         releases,
         fomcDecisionDates,
+        vixClose,
       }),
-    [daily, intraday, sessionDate, direction, confidence, releases, fomcDecisionDates]
+    [daily, intraday, sessionDate, direction, confidence, releases, fomcDecisionDates, vixClose]
   );
   if (!card) return null;
 

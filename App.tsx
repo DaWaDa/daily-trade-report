@@ -335,6 +335,7 @@ function MainApp() {
               daily={archive.candles}
               intraday={archive.intraday5m.length > 0 ? archive.intraday5m : archive.hourly}
               sessionDate={latest.forecastDate}
+              vixClose={archive.vixClose}
             />
 
             {/* Rationale */}
@@ -356,6 +357,7 @@ function MainApp() {
               confidence={latest.confidence}
               releases={archive.marketBriefing?.releases}
               fomcDecisionDates={archive.marketBriefing?.fomc.map((meeting) => meeting.decisionDate)}
+              vixClose={archive.vixClose}
             />
           </>
         )}

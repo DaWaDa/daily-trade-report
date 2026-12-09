@@ -1,4 +1,4 @@
-import { buildLevelsMap } from './levelsMap';
+import { buildLevelsMap, vixExpectedMove } from './levelsMap';
 import { Candle, DirectionBias, IntradayBar } from '../types/trading';
 import { etMinutes, isRegularSessionEt } from '../utils/dates';
 
@@ -143,11 +143,13 @@ export function buildScenarioCard(input: {
   confidence: number;
   releases?: Array<{ title: string; date: string; timePt: string }>;
   fomcDecisionDates?: string[];
+  vixClose?: number | null;
 }): ScenarioCard | null {
   const map = buildLevelsMap({
     daily: input.daily,
     intraday: input.intraday,
     sessionDate: input.sessionDate,
+    vixClose: input.vixClose,
   });
   const priorHigh = map.find((level) => level.id === 'prior-high');
   const priorLow = map.find((level) => level.id === 'prior-low');
@@ -163,12 +165,17 @@ export function buildScenarioCard(input: {
   const atr = averageTrueRange(completed);
   const atrHigh = atr === null ? null : prior.close + atr;
   const atrLow = atr === null ? null : prior.close - atr;
+  const vixBand = vixExpectedMove(prior.close, input.vixClose ?? Number.NaN);
   const bullTargets = nextPrices(
-    map.filter((level) => level.price > priorHigh.price + 0.05).map((level) => level.price),
+    map
+      .filter((level) => !level.id.startsWith('vix-') && level.price > priorHigh.price + 0.05)
+      .map((level) => level.price),
     atrHigh
   );
   const bearTargets = nextPrices(
-    map.filter((level) => level.price < priorLow.price - 0.05).map((level) => level.price),
+    map
+      .filter((level) => !level.id.startsWith('vix-') && level.price < priorLow.price - 0.05)
+      .map((level) => level.price),
     atrLow,
     'down'
   );
@@ -185,13 +192,13 @@ export function buildScenarioCard(input: {
 
   const bullNote = [
     gapNote(gap, gaps.downGapHighBreak, gaps.upGapHighBreak, 'high'),
-    atrNote(bullTargets[bullTargets.length - 1], atrHigh, 'high'),
+    rangeNote(bullTargets[bullTargets.length - 1], atrHigh, vixBand?.high ?? null, 'high'),
   ]
     .filter(Boolean)
     .join(' ');
   const bearNote = [
     gapNote(gap, gaps.downGapLowBreak, gaps.upGapLowBreak, 'low'),
-    atrNote(bearTargets[bearTargets.length - 1], atrLow, 'low'),
+    rangeNote(bearTargets[bearTargets.length - 1], atrLow, vixBand?.low ?? null, 'low'),
   ]
     .filter(Boolean)
     .join(' ');
@@ -265,12 +272,36 @@ function gapNote(gap: number | null, down: Count, up: Count, side: 'high' | 'low
   return `${breakName} ${gapName} held ${formatCount(stat)}.`;
 }
 
-function atrNote(target: number | undefined, atrLevel: number | null, side: 'high' | 'low'): string {
-  if (target === undefined || atrLevel === null) return '';
-  const name = side === 'high' ? 'ATR range high' : 'ATR range low';
-  if (Math.abs(target - atrLevel) < 0.05) return `${money(target)} is the ${name}.`;
-  const relation = target > atrLevel ? 'above' : 'below';
-  return `${money(target)} sits ${relation} the ${name} of ${money(atrLevel)}.`;
+function rangeNote(
+  target: number | undefined,
+  atrLevel: number | null,
+  vixLevel: number | null,
+  side: 'high' | 'low'
+): string {
+  if (target === undefined) return '';
+  const atrName = side === 'high' ? 'ATR range high' : 'ATR range low';
+  const vixName = side === 'high' ? 'VIX range high' : 'VIX low';
+  const insideVix =
+    atrLevel !== null &&
+    vixLevel !== null &&
+    (side === 'high' ? atrLevel < vixLevel : atrLevel > vixLevel);
+  if (atrLevel !== null && vixLevel !== null && Math.abs(target - atrLevel) < 0.05 && insideVix) {
+    return `${money(target)} is the ${atrName}, inside the ${vixName} of ${money(vixLevel)}.`;
+  }
+  const parts: string[] = [];
+  if (atrLevel !== null) {
+    if (Math.abs(target - atrLevel) < 0.05) parts.push(`${money(target)} is the ${atrName}.`);
+    else parts.push(`${money(target)} sits ${target > atrLevel ? 'above' : 'below'} the ${atrName} of ${money(atrLevel)}.`);
+  }
+  if (vixLevel !== null) {
+    if (Math.abs(target - vixLevel) < 0.05) parts.push(`${money(target)} is the ${vixName}.`);
+    else {
+      const relation = target > vixLevel ? 'above' : 'below';
+      const just = Math.abs(target - vixLevel) <= 1 ? 'just ' : '';
+      parts.push(`${money(target)} sits ${just}${relation} the ${vixName} of ${money(vixLevel)}.`);
+    }
+  }
+  return parts.join(' ');
 }
 
 function formatCount(stat: Count): string {

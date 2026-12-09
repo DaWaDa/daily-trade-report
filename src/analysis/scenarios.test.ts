@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Candle, IntradayBar } from '../types/trading';
 import { instantAtZone, NEW_YORK_ZONE } from '../utils/dates';
+import { vixExpectedMove } from './levelsMap';
 import {
   averageTrueRange,
   buildScenarioCard,
@@ -97,6 +98,21 @@ test('the card uses prior-day levels, a 10:00 release, and a Fed decision', () =
   assert.match(card.paths[1].trigger, /into 2:00 pm/);
   assert.match(card.paths[1].targets, /VWAP/);
   assert.match(card.paths[1].note, /Fed decision/);
+  const withoutVix = card.paths.map((path) => path.note).join(' ');
+  assert.equal(withoutVix.includes('VIX'), false);
+  const withVix = buildScenarioCard({
+    daily,
+    intraday: bars,
+    sessionDate: '2026-10-21',
+    direction: 'BEARISH',
+    confidence: 64,
+    vixClose: 16,
+  });
+  assert.match(withVix?.paths[0].note ?? '', /VIX range high/);
+  assert.match(withVix?.paths[2].note ?? '', /VIX low/);
+  const band = vixExpectedMove(100, Math.sqrt(252));
+  assert.ok(band);
+  assert.ok(Math.abs(band.move - 1) < 1e-9);
   assert.equal(easternLabelFromPacific('7:00 AM PT'), '10:00 am');
   assert.equal(easternLabelFromPacific('11:00 AM PT'), '2:00 pm');
   const atr = averageTrueRange(daily);

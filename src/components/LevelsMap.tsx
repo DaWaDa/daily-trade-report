@@ -15,15 +15,17 @@ export function LevelsMap({
   daily,
   intraday,
   sessionDate,
+  vixClose,
 }: {
   daily: Candle[];
   intraday: IntradayBar[];
   sessionDate: string;
+  vixClose?: number | null;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const levels = useMemo(
-    () => buildLevelsMap({ daily, intraday, sessionDate }),
-    [daily, intraday, sessionDate]
+    () => buildLevelsMap({ daily, intraday, sessionDate, vixClose }),
+    [daily, intraday, sessionDate, vixClose]
   );
   const height = Math.max(280, levels.length * 38 + 24);
   const placed = useMemo(() => layoutMapLevels(levels, height, 36), [levels, height]);
