@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { LevelsMap } from './src/components/LevelsMap';
 import { MarketNewsPanel } from './src/components/MarketNewsPanel';
 import { OptionsPanel } from './src/components/OptionsPanel';
 import { SpyChart } from './src/components/SpyChart';
@@ -328,6 +329,12 @@ function MainApp() {
                 </Text>
               </View>
             </View>
+
+            <LevelsMap
+              daily={archive.candles}
+              intraday={archive.intraday5m.length > 0 ? archive.intraday5m : archive.hourly}
+              sessionDate={latest.forecastDate}
+            />
 
             {/* Rationale */}
             <View style={styles.card}>
