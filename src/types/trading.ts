@@ -112,6 +112,8 @@ export interface SpyArchive {
   optionChain?: OptionChainInput | null;
   options?: OptionsPositioning | null;
   marketBriefing?: MarketBriefing | null;
+  /** Latest daily CBOE VIX close from Yahoo. Absent when the fetch failed. */
+  vixClose?: number | null;
   patterns: DetectedPattern[];
   patternFrequencies: PatternFrequency[];
   dailyAssessments: DailyAssessment[]; // newest first

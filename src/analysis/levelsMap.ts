@@ -61,11 +61,20 @@ export function clusterPriceZones(touches: PriceTouch[], gap = ZONE_GAP): PriceZ
   return zones.sort((a, b) => b.anchor - a.anchor);
 }
 
+/** One-day expected move: prior close × (VIX / 100) / sqrt(252). */
+export function vixExpectedMove(priorClose: number, vix: number): { high: number; low: number; move: number } | null {
+  if (!(priorClose > 0) || !(vix > 0) || !Number.isFinite(vix)) return null;
+  const move = (priorClose * (vix / 100)) / Math.sqrt(252);
+  if (!(move > 0)) return null;
+  return { move, high: priorClose + move, low: priorClose - move };
+}
+
 export function buildLevelsMap(input: {
   daily: Candle[];
   intraday: IntradayBar[];
   /** Forecast session. Premarket on this date is the expected open. */
   sessionDate: string;
+  vixClose?: number | null;
 }): MapLevel[] {
   const daily = [...input.daily].filter((candle) => Number.isFinite(candle.close)).sort((a, b) => a.date.localeCompare(b.date));
   const completed = daily.filter((candle) => candle.date < input.sessionDate);
@@ -130,6 +139,16 @@ export function buildLevelsMap(input: {
       detail: `SPY pre-market at about ${open.clock}, the price indicated into the open`,
       dashed: false,
     });
+  }
+
+  const vixBand = vixExpectedMove(prior.close, input.vixClose ?? Number.NaN);
+  if (vixBand) {
+    levels.push(
+      mark('vix-high', vixBand.high, reference, 'VIX range high', `One-day move implied by VIX ${input.vixClose?.toFixed(2)}`)
+    );
+    levels.push(
+      mark('vix-low', vixBand.low, reference, 'VIX range low', `One-day move implied by VIX ${input.vixClose?.toFixed(2)}`)
+    );
   }
 
   return levels.sort((a, b) => b.price - a.price);

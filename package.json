@@ -24,7 +24,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "build:web": "expo export -p web",
-    "test": "tsx --test src/utils/dates.test.ts src/utils/chartLayout.test.ts src/utils/intraday.test.ts src/analysis/levels.test.ts src/analysis/levelsMap.test.ts src/analysis/greeks.test.ts src/components/exposureChart.test.ts src/services/marketBriefing.test.ts src/services/buildArchive.test.ts src/services/publishedReport.test.ts"
+    "test": "tsx --test src/utils/dates.test.ts src/utils/chartLayout.test.ts src/utils/intraday.test.ts src/analysis/levels.test.ts src/analysis/levelsMap.test.ts src/analysis/scenarios.test.ts src/analysis/greeks.test.ts src/components/exposureChart.test.ts src/services/marketBriefing.test.ts src/services/buildArchive.test.ts src/services/publishedReport.test.ts"
   },
   "private": true
 }

@@ -97,6 +97,7 @@ export async function simulateNextTradingDayUpdate(
     dataSource: archive.dataSource,
     optionChain: archive.optionChain ?? null,
     marketBriefing: archive.marketBriefing ?? null,
+    vixClose: archive.vixClose ?? null,
   };
   const updated = buildSpyArchive(bundle, new Date(), {
     initializedAt: archive.initializedAt,
