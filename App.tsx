@@ -11,6 +11,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { LevelsMap } from './src/components/LevelsMap';
+import { ScenariosCard } from './src/components/ScenariosCard';
 import { MarketNewsPanel } from './src/components/MarketNewsPanel';
 import { OptionsPanel } from './src/components/OptionsPanel';
 import { SpyChart } from './src/components/SpyChart';
@@ -346,6 +347,16 @@ function MainApp() {
                 </View>
               ))}
             </View>
+
+            <ScenariosCard
+              daily={archive.candles}
+              intraday={archive.intraday5m}
+              sessionDate={latest.forecastDate}
+              direction={latest.direction}
+              confidence={latest.confidence}
+              releases={archive.marketBriefing?.releases}
+              fomcDecisionDates={archive.marketBriefing?.fomc.map((meeting) => meeting.decisionDate)}
+            />
           </>
         )}
 
